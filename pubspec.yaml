@@ -1,0 +1,58 @@
+name: mobile_dua
+description: "A new Flutter project."
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  supabase_flutter: ^2.0.0
+  image_picker: ^1.0.7
+  easy_localization: ^3.0.7
+  geolocator: ^14.0.3
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  intl: 0.20.2
+
+  # The following adds the Cupertino Icons font to your application.
+  # Use with the CupertinoIcons class for iOS style icons.
+  cupertino_icons: ^1.0.8
+  google_fonts: ^6.2.1
+  shared_preferences: ^2.5.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_native_splash: ^2.4.1
+
+  flutter_lints: ^6.0.0
+
+flutter_native_splash:
+  color: "#FFF0D3"
+  image: assets/images/logo_mobile.png
+
+  android: true
+  ios: true
+
+  android_12:
+    color: "#FFF0D3"
+    image: assets/images/logo_mobile.png
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/logo_mobile.png
+    - assets/images/background.png
+    - assets/images/google_logo.jpg
+    - assets/translations/
+    - assets/images/banner_bg.jpg
+    - assets/images/character_1.jpeg
+    - assets/karakter/face/smile.jpg
+    - assets/karakter/face/happy.jpg
+    - assets/karakter/face/cool.jpg
