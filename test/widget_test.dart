@@ -1,30 +1,41 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:mobile_dua/main.dart';
+import 'package:mobile_dua/services/chat_media.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  group('ChatMediaCodec', () {
+    test('mengencode dan mendecode payload media', () {
+      final info = ChatMediaInfo(
+        kind: 'photo',
+        path: 'chat/room/user/123_photo.jpg',
+        name: 'IMG.PNG',
+      );
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+      final encoded = ChatMediaCodec.encode(info);
+      final decoded = ChatMediaCodec.decode(encoded);
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+      expect(decoded, isNotNull);
+      expect(decoded!.kind, info.kind);
+      expect(decoded.path, info.path);
+      expect(decoded.name, info.name);
+    });
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    test('menolak pesan teks biasa dan kind tidak dikenal', () {
+      expect(ChatMediaCodec.decode('halo'), isNull);
+      final invalid = ChatMediaCodec.encode(
+        const ChatMediaInfo(kind: 'text', path: 'chat/room/user/x'),
+      );
+      expect(ChatMediaCodec.decode(invalid), isNull);
+    });
+  });
+
+  group('ChatMediaStorage', () {
+    test('menghasilkan ekstensi dan MIME sesuai media', () {
+      expect(ChatMediaStorage.extensionFor('voice', null), 'm4a');
+      expect(ChatMediaStorage.mimeFor('voice', null), 'audio/mp4');
+      expect(ChatMediaStorage.extensionFor('photo', 'IMG.PNG'), 'png');
+      expect(ChatMediaStorage.mimeFor('photo', 'IMG.PNG'), 'image/png');
+      expect(ChatMediaStorage.extensionFor('video', 'clip.mov'), 'mov');
+      expect(ChatMediaStorage.mimeFor('video', 'clip.mov'), 'video/quicktime');
+    });
   });
 }

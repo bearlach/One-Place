@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../theme/app_theme.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -6,18 +8,23 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'create_room_screen.dart';
 import 'join_room_screen.dart';
 import 'sign_in_screen.dart';
-import 'chat_screen.dart';
-import 'study_screen.dart';
-import 'chores_screen.dart';
+import 'todo_screen.dart';
 import 'location_screen.dart';
 import 'emergency_screen.dart';
 import 'family_room_screen.dart';
 import 'group_chat_screen.dart';
 import 'notification_screen.dart';
-import 'reward_screen.dart';
+import 'activity_report_screnn.dart';
+import 'calender_screen.dart';
+import 'gallery_screen.dart';
 import 'profile_screen.dart';
 import 'note_detail_screen.dart';
 import 'character_customization_screen.dart';
+import 'recipes_screen.dart';
+import 'meal_planner_screen.dart';
+import '../services/oneplace_session.dart';
+import '../services/premium_gate.dart';
+import '../services/room_feature_catalog.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -27,9 +34,9 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  static const Color primaryBrown = Color(0xFF694A47);
-  static const Color lightCream = Color(0xFFFFF0D3);
-  static const Color bgColor = Color(0xFFF9F7F7);
+  static Color get primaryBrown => AppColors.brown;
+  static Color get lightCream => AppColors.cream;
+  static Color get bgColor => AppColors.offWhite;
 
   dynamic _roomId;
   String _roomName = '';
@@ -49,8 +56,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Map<String, String?> _featureIconUrls = {};
 
   bool _loadingRoom = true;
+  bool _parentInRoom = false;
   bool _isPremium = false;
-  String? _selectedFeatureId = 'group_chat';
+  String? _selectedFeatureId = RoomFeatureCatalog.groupChatId;
 
   @override
   void initState() {
@@ -69,135 +77,157 @@ class _HomeScreenState extends State<HomeScreen> {
     return user?.userMetadata?['photo_url'] as String?;
   }
 
-  bool get _isParent {
-    final user = Supabase.instance.client.auth.currentUser;
-    final role = user?.userMetadata?['role'] as String? ?? 'child';
-    return role == 'parents';
+  bool get _isParent => _parentInRoom;
+
+  String _featureTitle(String id) {
+    switch (id) {
+      case RoomFeatureCatalog.groupChatId:
+        return 'group_chat_multiline'.tr();
+      case RoomFeatureCatalog.choresId:
+        return 'chores'.tr();
+      case RoomFeatureCatalog.recipesId:
+        return 'home.feature_recipes'.tr();
+      case RoomFeatureCatalog.mealPlannerId:
+        return 'home.feature_meal_planner'.tr();
+      case RoomFeatureCatalog.locationId:
+        return 'location'.tr();
+      case RoomFeatureCatalog.emergencyId:
+        return 'emergency'.tr();
+      case RoomFeatureCatalog.activityReportId:
+        return 'home.feature_activity_report'.tr();
+      case RoomFeatureCatalog.calendarId:
+        return 'calendar'.tr();
+      case RoomFeatureCatalog.galleryId:
+        return 'gallery_family'.tr();
+      case RoomFeatureCatalog.characterId:
+        return 'home.feature_character'.tr();
+      default:
+        return RoomFeatureCatalog.labelOf(id);
+    }
+  }
+
+  void _clearRoomState() {
+    _roomId = null;
+    _roomName = '';
+    _roomCode = null;
+    _roomPhotoUrl = null;
+    _memberCount = 1;
+    _enabledFeatureIds = [];
+    _featureIconUrls = {};
+    _memberNames = {};
+    _memberPhotos = {};
+    _latestNotes = [];
+    _isPremium = false;
+    _parentInRoom = false;
+    _loadingRoom = false;
   }
 
   Future<void> _fetchRoomId() async {
-    final user = Supabase.instance.client.auth.currentUser;
+    final supabase = Supabase.instance.client;
+    final user = supabase.auth.currentUser;
 
     if (user == null) {
-      if (mounted) {
-        setState(() {
-          _loadingRoom = false;
-        });
-      }
+      if (mounted) setState(_clearRoomState);
       return;
     }
 
     try {
-      final table = _isParent ? 'parents' : 'child';
+      final role = user.userMetadata?['role'] as String? ?? 'child';
+      final preferredTable = role == 'child' ? 'child' : 'parents';
+      final tableOrder = [
+        preferredTable,
+        preferredTable == 'child' ? 'parents' : 'child',
+      ];
 
-      final data = await Supabase.instance.client
-          .from(table)
-          .select('id_room')
-          .eq('id_user', user.id)
+      dynamic roomId;
+
+      for (final table in tableOrder) {
+        final rows = await supabase
+            .from(table)
+            .select('id_room')
+            .eq('id_user', user.id);
+
+        for (final row in List<Map<String, dynamic>>.from(rows)) {
+          if (row['id_room'] != null) {
+            roomId = row['id_room'];
+            break;
+          }
+        }
+
+        if (roomId != null) break;
+      }
+
+      if (roomId == null) {
+        if (mounted) setState(_clearRoomState);
+        return;
+      }
+
+      final parentInRoom = await OnePlaceSession.isParent(roomId, user.id);
+      final room = await supabase
+          .from('family_room')
+          .select()
+          .eq('id_room', roomId)
           .maybeSingle();
 
-      final roomId = data?['id_room'];
-
-      List<String> features = [];
-      String roomName = '';
-      String? roomCode;
-      String? roomPhotoUrl;
-      int memberCount = 1;
-      Map<String, String?> featureIconUrls = {};
-      Map<String, String> memberNames = {};
-      Map<String, String?> memberPhotos = {};
-      Map<String, dynamic>? roomData;
-
-      if (roomId != null) {
-        roomData = await Supabase.instance.client
-            .from('family_room')
-            .select(
-              'features, nama_room, kode, photo_url, anggota, '
-              'study_icon_url, chore_icon_url, location_icon_url, emergency_icon_url, '
-              'is_premium, premium_expires_at',
-            )
-            .eq('id_room', roomId)
-            .maybeSingle();
-
-        final rawFeatures = roomData?['features'];
-
-        if (rawFeatures is List) {
-          features = rawFeatures.map((e) => e.toString()).toList();
-        }
-
-        roomName = (roomData?['nama_room'] as String?) ?? '';
-        roomCode = roomData?['kode'] as String?;
-        roomPhotoUrl = roomData?['photo_url'] as String?;
-        memberCount = (roomData?['anggota'] as int?) ?? 1;
-
-        final parentsCountRows = await Supabase.instance.client.from('parents').select('id_user').eq('id_room', roomId);
-        final childCountRows = await Supabase.instance.client.from('child').select('id_user').eq('id_room', roomId);
-        memberCount = parentsCountRows.length + childCountRows.length;
-
-        featureIconUrls = {
-          'study': roomData?['study_icon_url'] as String?,
-          'chores': roomData?['chore_icon_url'] as String?,
-          'location': roomData?['location_icon_url'] as String?,
-          'emergency': roomData?['emergency_icon_url'] as String?,
-        };
-
-        // Ambil semua anggota room (parents + child) buat GroupChatScreen
-        try {
-          final parentsRows = await Supabase.instance.client
-              .from('parents')
-              .select('id_user, nama')
-              .eq('id_room', roomId);
-
-          final childRows = await Supabase.instance.client
-              .from('child')
-              .select('id_user, nama')
-              .eq('id_room', roomId);
-
-          for (final row in [
-            ...List<Map<String, dynamic>>.from(parentsRows),
-            ...List<Map<String, dynamic>>.from(childRows),
-          ]) {
-            final id = row['id_user']?.toString();
-            if (id == null) continue;
-            memberNames[id] = (row['nama'] as String?) ?? 'User';
-            memberPhotos[id] = null; 
-          }
-        } catch (_) {
-        }
+      if (room == null) {
+        if (mounted) setState(_clearRoomState);
+        return;
       }
+
+      final memberCount = await OnePlaceSession.memberCount(roomId);
+
+      final parentsInRoom = await supabase
+          .from('parents')
+          .select('id_user, nama, photo_url')
+          .eq('id_room', roomId);
+
+      final childInRoom = await supabase
+          .from('child')
+          .select('id_user, nama, photo_url')
+          .eq('id_room', roomId);
+
+      final memberNames = <String, String>{};
+      final memberPhotos = <String, String?>{};
+
+      for (final member in [
+        ...List<Map<String, dynamic>>.from(parentsInRoom),
+        ...List<Map<String, dynamic>>.from(childInRoom),
+      ]) {
+        final id = member['id_user']?.toString();
+        if (id == null) continue;
+        memberNames[id] =
+            member['nama'] as String? ?? 'profile.default_name'.tr();
+        memberPhotos[id] = member['photo_url'] as String?;
+      }
+
+      final features = RoomFeatureCatalog.normalizeIds(room['features']);
+
+      final isPremium = OnePlaceSession.premiumAktifFromRow(room);
 
       if (!mounted) return;
-
-      bool isPremium = roomData?['is_premium'] == true;
-      final expiresAtRaw = roomData?['premium_expires_at'] as String?;
-      final expiresAt = expiresAtRaw != null ? DateTime.tryParse(expiresAtRaw) : null;
-      if (isPremium && expiresAt != null && expiresAt.isBefore(DateTime.now())) {
-        isPremium = false;
-      }
 
       setState(() {
         _roomId = roomId;
-        _enabledFeatureIds = features;
-        _roomName = roomName;
-        _roomCode = roomCode;
-        _roomPhotoUrl = roomPhotoUrl;
+        _roomName = (room['nama_room'] as String?) ?? '';
+        _roomCode = room['kode'] as String?;
+        _roomPhotoUrl = room['photo_url'] as String?;
         _memberCount = memberCount;
-        _featureIconUrls = featureIconUrls;
+        _enabledFeatureIds = features;
+        _featureIconUrls = {
+          for (final entry in RoomFeatureCatalog.customIconColumns.entries)
+            entry.key: room[entry.value] as String?,
+        };
         _memberNames = memberNames;
         _memberPhotos = memberPhotos;
-        _loadingRoom = false;
+        _parentInRoom = parentInRoom;
         _isPremium = isPremium;
-      });
-
-      if (roomId != null) {
-        _fetchLatestNotes(roomId);
-      }
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() {
         _loadingRoom = false;
       });
+
+      _fetchLatestNotes(roomId);
+    } catch (e) {
+      debugPrint('Gagal load data room Home: $e');
+      if (mounted) setState(_clearRoomState);
     }
   }
 
@@ -223,44 +253,31 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
 
-      final studyRows = await supabase
-          .from('study')
-          .select('id_study, judul, deskripsi, nilai, created_at')
-          .inFilter('id_child', childIds)
-          .order('created_at', ascending: false)
-          .limit(5);
-
       final choresRows = await supabase
-          .from('chores')
-          .select('id_tugas, judul, deskripsi_tugas, points, status, created_at')
+          .from('todos')
+          .select(
+            'id_tugas, id_child, judul, deskripsi_tugas, status, bukti_foto, created_at',
+          )
+          .eq('id_room', roomId)
           .inFilter('id_child', childIds)
           .order('created_at', ascending: false)
-          .limit(5);
+          .limit(10);
 
-      final notes = <Map<String, dynamic>>[
-        ...List<Map<String, dynamic>>.from(studyRows).map(
-          (row) => {
-            'source': 'study',
-            'id': row['id_study'],
-            'title': row['judul'] ?? 'Study',
-            'subtitle': row['deskripsi'] ?? '',
-            'nilai': row['nilai'],
-            'created_at': row['created_at'],
-          },
-        ),
-        ...List<Map<String, dynamic>>.from(choresRows).map(
-          (row) => {
-            'source': 'chores',
-            'id': row['id_tugas'],
-            'title': row['judul'] ?? 'Chores',
-            'subtitle': row['deskripsi_tugas'] ?? '',
-            'points': row['points'],
-            'status': row['status'],
-            'bukti_foto': row['bukti_foto'],
-            'created_at': row['created_at'],
-          },
-        ),
-      ];
+      final notes = List<Map<String, dynamic>>.from(choresRows)
+          .map(
+            (row) => {
+              'source': 'chores',
+              'id': row['id_tugas'],
+              'id_room': roomId,
+              'id_child': row['id_child'],
+              'title': row['judul'] ?? 'chores'.tr(),
+              'subtitle': row['deskripsi_tugas'] ?? '',
+              'status': row['status'],
+              'bukti_foto': row['bukti_foto'],
+              'created_at': row['created_at'],
+            },
+          )
+          .toList();
 
       notes.sort(
         (a, b) => (b['created_at'] ?? '').compareTo(a['created_at'] ?? ''),
@@ -281,7 +298,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _handleRoomAction(BuildContext context) async {
-    final user = Supabase.instance.client.auth.currentUser;
+    final supabase = Supabase.instance.client;
+    final user = supabase.auth.currentUser;
 
     if (user == null) {
       await Navigator.push(
@@ -310,6 +328,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
       _fetchRoomId();
       return;
+    }
+
+    if (_roomId == null) {
+      final parentRows = await supabase
+          .from('parents')
+          .select('id_user')
+          .eq('id_user', user.id)
+          .limit(1);
+      _parentInRoom = parentRows.isNotEmpty;
     }
 
     if (_isParent) {
@@ -341,18 +368,21 @@ class _HomeScreenState extends State<HomeScreen> {
                     color: lightCream,
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.add_home_rounded,
                     color: primaryBrown,
                     size: 20,
                   ),
                 ),
                 title: Text(
-                  'Buat Room Baru',
-                  style: GoogleFonts.kanit(fontSize: 14, fontWeight: FontWeight.w600),
+                  'home.create_new_room'.tr(),
+                  style: GoogleFonts.kanit(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 subtitle: Text(
-                  'Mulai ruang keluarga baru',
+                  'home.create_new_room_subtitle'.tr(),
                   style: GoogleFonts.kanit(fontSize: 11, color: Colors.grey),
                 ),
                 onTap: () => Navigator.pop(context, 'create'),
@@ -365,14 +395,21 @@ class _HomeScreenState extends State<HomeScreen> {
                     color: Colors.blue.shade50,
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.group_add_rounded, color: Colors.blue, size: 20),
+                  child: Icon(
+                    Icons.group_add_rounded,
+                    color: Colors.blue,
+                    size: 20,
+                  ),
                 ),
                 title: Text(
-                  'Join Room yang Sudah Ada',
-                  style: GoogleFonts.kanit(fontSize: 14, fontWeight: FontWeight.w600),
+                  'home.join_existing_room'.tr(),
+                  style: GoogleFonts.kanit(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 subtitle: Text(
-                  'Misal room yang sudah dibuat pasangan',
+                  'home.join_existing_room_subtitle'.tr(),
                   style: GoogleFonts.kanit(fontSize: 11, color: Colors.grey),
                 ),
                 onTap: () => Navigator.pop(context, 'join'),
@@ -404,7 +441,15 @@ class _HomeScreenState extends State<HomeScreen> {
     _fetchRoomId();
   }
 
-  void _handleFeatureTap(BuildContext context, String featureId) {
+  Future<void> _handleFeatureTap(BuildContext context, String featureId) async {
+    if (!RoomFeatureCatalog.canView(featureId, isParent: _isParent) ||
+        !RoomFeatureCatalog.canUse(featureId, isParent: _isParent)) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('home.feature_unavailable'.tr())));
+      return;
+    }
+
     if (_selectedFeatureId != featureId) {
       setState(() {
         _selectedFeatureId = featureId;
@@ -418,7 +463,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     switch (featureId) {
-      case 'group_chat':
+      case RoomFeatureCatalog.groupChatId:
         Navigator.push(
           context,
           MaterialPageRoute(
@@ -433,45 +478,89 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         break;
 
-      case 'study':
-        Navigator.push(
+      case RoomFeatureCatalog.choresId:
+        await Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => StudyScreen(roomId: _roomId)),
+          MaterialPageRoute(builder: (_) => TodoScreen(roomId: _roomId)),
         );
+        _fetchLatestNotes(_roomId);
         break;
 
-      case 'chores':
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => ChoresScreen(roomId: _roomId)),
-        );
-        break;
-
-      case 'location':
+      case RoomFeatureCatalog.locationId:
+        final premium = await OnePlaceSession.isRoomPremium(_roomId);
+        if (!premium) {
+          await showPremiumRequiredDialog(
+            context,
+            roomId: _roomId,
+            roomName: _roomName,
+            isParent: _isParent,
+            message: 'home.location_premium_required'.tr(),
+          );
+          await _fetchRoomId();
+          break;
+        }
         Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => LocationScreen(roomId: _roomId)),
         );
         break;
 
-      case 'emergency':
+      case RoomFeatureCatalog.recipesId:
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) =>
+                RecipesScreen(roomId: _roomId.toString(), roomName: _roomName),
+          ),
+        );
+        break;
+
+      case RoomFeatureCatalog.mealPlannerId:
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => MealPlannerScreen(
+              roomId: _roomId.toString(),
+              roomName: _roomName,
+            ),
+          ),
+        );
+        break;
+
+      case RoomFeatureCatalog.emergencyId:
         Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => EmergencyScreen(roomId: _roomId)),
         );
         break;
 
-      case 'reward':
+      case RoomFeatureCatalog.activityReportId:
         Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => RewardScreen(roomId: _roomId)),
+          MaterialPageRoute(builder: (_) => const ActivityReportScreen()),
         );
         break;
 
-      case 'character':
+      case RoomFeatureCatalog.calendarId:
         Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => CharacterCustomizationScreen(roomId: _roomId)),
+          MaterialPageRoute(builder: (_) => CalenderScreen(roomId: _roomId)),
+        );
+        break;
+
+      case RoomFeatureCatalog.galleryId:
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => GalleryScreen(roomId: _roomId)),
+        );
+        break;
+
+      case RoomFeatureCatalog.characterId:
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => CharacterCustomizationScreen(roomId: _roomId),
+          ),
         );
         break;
     }
@@ -483,8 +572,11 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: bgColor,
       body: SafeArea(
         child: _loadingRoom
-            ? const Center(
-                child: CircularProgressIndicator(color: primaryBrown, strokeWidth: 2.5),
+            ? Center(
+                child: CircularProgressIndicator(
+                  color: primaryBrown,
+                  strokeWidth: 2.5,
+                ),
               )
             : LayoutBuilder(
                 builder: (context, constraints) {
@@ -503,7 +595,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    _userName.isEmpty ? 'hi'.tr() : '${'hi'.tr()}, $_userName',
+                                    _userName.isEmpty
+                                        ? 'hi'.tr()
+                                        : '${'hi'.tr()}, $_userName',
                                     style: GoogleFonts.kanit(
                                       fontSize: 18,
                                       fontWeight: FontWeight.w700,
@@ -513,7 +607,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                   const SizedBox(height: 1),
                                   Text(
                                     'how_was_your_day'.tr(),
-                                    style: GoogleFonts.kanit(fontSize: 11, color: Colors.grey.shade600),
+                                    style: GoogleFonts.kanit(
+                                      fontSize: 11,
+                                      color: Colors.grey.shade600,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -524,7 +621,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                       Navigator.push(
                                         context,
                                         MaterialPageRoute(
-                                          builder: (_) => const NotificationScreen(),
+                                          builder: (_) =>
+                                              const NotificationScreen(),
                                         ),
                                       );
                                     },
@@ -535,13 +633,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                         shape: BoxShape.circle,
                                         boxShadow: [
                                           BoxShadow(
-                                            color: Colors.black.withOpacity(0.04),
+                                            color: Colors.black.withOpacity(
+                                              0.04,
+                                            ),
                                             blurRadius: 6,
                                             offset: const Offset(0, 2),
                                           ),
                                         ],
                                       ),
-                                      child: const Icon(
+                                      child: Icon(
                                         Icons.notifications_outlined,
                                         color: primaryBrown,
                                         size: 19,
@@ -553,7 +653,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                     onTap: () {
                                       Navigator.push(
                                         context,
-                                        MaterialPageRoute(builder: (_) => const ProfileScreen()),
+                                        MaterialPageRoute(
+                                          builder: (_) => const ProfileScreen(),
+                                        ),
                                       );
                                     },
                                     child: Container(
@@ -561,27 +663,35 @@ class _HomeScreenState extends State<HomeScreen> {
                                       height: 40,
                                       decoration: BoxDecoration(
                                         shape: BoxShape.circle,
-                                        border: Border.all(color: primaryBrown, width: 1.5),
+                                        border: Border.all(
+                                          color: primaryBrown,
+                                          width: 1.5,
+                                        ),
                                       ),
                                       child: ClipOval(
                                         child: _userPhotoUrl != null
                                             ? Image.network(
                                                 _userPhotoUrl!,
                                                 fit: BoxFit.cover,
-                                                errorBuilder: (context, error, stackTrace) {
-                                                  return Container(
-                                                    color: lightCream,
-                                                    child: const Icon(
-                                                      Icons.person,
-                                                      color: primaryBrown,
-                                                      size: 20,
-                                                    ),
-                                                  );
-                                                },
+                                                errorBuilder:
+                                                    (
+                                                      context,
+                                                      error,
+                                                      stackTrace,
+                                                    ) {
+                                                      return Container(
+                                                        color: lightCream,
+                                                        child: Icon(
+                                                          Icons.person,
+                                                          color: primaryBrown,
+                                                          size: 20,
+                                                        ),
+                                                      );
+                                                    },
                                               )
                                             : Container(
                                                 color: lightCream,
-                                                child: const Icon(
+                                                child: Icon(
                                                   Icons.person,
                                                   color: primaryBrown,
                                                   size: 20,
@@ -603,7 +713,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(18),
                               image: const DecorationImage(
-                                image: AssetImage('assets/images/banner_bg.jpg'),
+                                image: AssetImage(
+                                  'assets/images/banner_bg.jpg',
+                                ),
                                 fit: BoxFit.cover,
                               ),
                               boxShadow: [
@@ -636,7 +748,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                     left: 18,
                                     bottom: 30,
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Text(
                                           'make_your_living'.tr(),
@@ -685,67 +798,49 @@ class _HomeScreenState extends State<HomeScreen> {
                                       isSelected: true,
                                       onTap: () {
                                         setState(() {
-                                          _selectedFeatureId = 'create_join_room';
+                                          _selectedFeatureId =
+                                              'create_join_room';
                                         });
                                         _handleRoomAction(context);
                                       },
                                     ),
                                   ]
-                                : [
-                                    _featureItem(
-                                      icon: Icons.chat_bubble_rounded,
-                                      title: 'group_chat_multiline'.tr(),
-                                      isSelected: _selectedFeatureId == 'group_chat',
-                                      onTap: () => _handleFeatureTap(context, 'group_chat'),
-                                    ),
-                                    if (_enabledFeatureIds.contains('study'))
-                                      _featureItem(
-                                        icon: Icons.menu_book_rounded,
-                                        title: 'study'.tr(),
-                                        isSelected: _selectedFeatureId == 'study',
-                                        customIconUrl: _featureIconUrls['study'],
-                                        onTap: () => _handleFeatureTap(context, 'study'),
-                                      ),
-                                    if (_enabledFeatureIds.contains('chores'))
-                                      _featureItem(
-                                        icon: Icons.checklist_rounded,
-                                        title: 'chores'.tr(),
-                                        isSelected: _selectedFeatureId == 'chores',
-                                        customIconUrl: _featureIconUrls['chores'],
-                                        onTap: () => _handleFeatureTap(context, 'chores'),
-                                      ),
-                                    if (_enabledFeatureIds.contains('location'))
-                                      _featureItem(
-                                        icon: Icons.location_on_rounded,
-                                        title: 'location'.tr(),
-                                        isSelected: _selectedFeatureId == 'location',
-                                        customIconUrl: _featureIconUrls['location'],
-                                        onTap: () => _handleFeatureTap(context, 'location'),
-                                      ),
-                                    if (_enabledFeatureIds.contains('emergency'))
-                                      _featureItem(
-                                        icon: Icons.warning_amber_rounded,
-                                        title: 'emergency'.tr(),
-                                        isSelected: _selectedFeatureId == 'emergency',
-                                        customIconUrl: _featureIconUrls['emergency'],
-                                        onTap: () => _handleFeatureTap(context, 'emergency'),
-                                      ),
-                                    if (_enabledFeatureIds.contains('reward'))
-                                      _featureItem(
-                                        icon: Icons.emoji_events_rounded,
-                                        title: 'Reward',
-                                        isSelected: _selectedFeatureId == 'reward',
-                                        customIconUrl: _featureIconUrls['reward'],
-                                        onTap: () => _handleFeatureTap(context, 'reward'),
-                                      ),
-                                    if (_enabledFeatureIds.contains('character') && _isPremium)
-                                      _featureItem(
-                                        icon: Icons.face_retouching_natural_rounded,
-                                        title: 'Karakter',
-                                        isSelected: _selectedFeatureId == 'character',
-                                        onTap: () => _handleFeatureTap(context, 'character'),
-                                      ),
-                                  ],
+                                : RoomFeatureCatalog.all
+                                      .where(
+                                        (feature) =>
+                                            RoomFeatureCatalog.isAlwaysOn(
+                                              feature.id,
+                                            ) ||
+                                            _enabledFeatureIds.contains(
+                                              feature.id,
+                                            ),
+                                      )
+                                      .where(
+                                        (feature) => RoomFeatureCatalog.canView(
+                                          feature.id,
+                                          isParent: _isParent,
+                                        ),
+                                      )
+                                      .where(
+                                        (feature) =>
+                                            !feature.requiresPremium ||
+                                            _isPremium,
+                                      )
+                                      .map(
+                                        (feature) => _featureItem(
+                                          icon: feature.icon,
+                                          title: _featureTitle(feature.id),
+                                          isSelected:
+                                              _selectedFeatureId == feature.id,
+                                          customIconUrl:
+                                              _featureIconUrls[feature.id],
+                                          onTap: () => _handleFeatureTap(
+                                            context,
+                                            feature.id,
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
                           ),
                         ),
                         const SizedBox(height: 14),
@@ -806,7 +901,9 @@ class _HomeScreenState extends State<HomeScreen> {
               decoration: BoxDecoration(
                 color: circleColor,
                 shape: BoxShape.circle,
-                border: isSelected ? null : Border.all(color: lightCream, width: 1.5),
+                border: isSelected
+                    ? null
+                    : Border.all(color: lightCream, width: 1.5),
                 boxShadow: isSelected
                     ? [
                         BoxShadow(
@@ -850,103 +947,105 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
 
   Widget _buildNoteCard(Map<String, dynamic> note, int index) {
-    final isStudy = note['source'] == 'study';
-    final featureId = isStudy ? 'study' : 'chores';
+    final featureId = RoomFeatureCatalog.choresId;
     final customIconUrl = _featureIconUrls[featureId];
 
     return GestureDetector(
       onTap: () {
         Navigator.push(
-          context, 
+          context,
           MaterialPageRoute(
             builder: (_) => NoteDetailScreen(
-              note: {
-                ...note,
-                'icon_url': customIconUrl,
-              },
+              roomId: _roomId,
+              note: {...note, 'icon_url': customIconUrl},
             ),
           ),
         );
       },
-    child: Container(
-      margin: const EdgeInsets.only(bottom: 7),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: Colors.grey.shade100),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.025),
-            blurRadius: 7,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: customIconUrl == null
-                  ? (isStudy ? lightCream : Colors.blue.shade50)
-                  : null,
-              borderRadius: BorderRadius.circular(10),
-              image: customIconUrl != null
-                  ? DecorationImage(
-                      image: NetworkImage(customIconUrl),
-                      fit: BoxFit.cover,
-                    )
-                  : null,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: Colors.grey.shade100),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.025),
+              blurRadius: 7,
+              offset: const Offset(0, 3),
             ),
-            child: customIconUrl != null
-                ? null
-                : Icon(
-                    isStudy ? Icons.menu_book_rounded : Icons.checklist_rounded,
-                    color: isStudy ? primaryBrown : Colors.blue.shade700,
-                    size: 19,
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: customIconUrl == null ? Colors.blue.shade50 : null,
+                borderRadius: BorderRadius.circular(10),
+                image: customIconUrl != null
+                    ? DecorationImage(
+                        image: NetworkImage(customIconUrl),
+                        fit: BoxFit.cover,
+                      )
+                    : null,
+              ),
+              child: customIconUrl != null
+                  ? null
+                  : Icon(
+                      Icons.checklist_rounded,
+                      color: Colors.blue.shade700,
+                      size: 19,
+                    ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    note['title'] ?? 'home.untitled'.tr(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.kanit(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.black87,
+                    ),
                   ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  note['title'] ?? 'Tanpa Judul',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.kanit(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.black87,
+                  const SizedBox(height: 1),
+                  Text(
+                    note['subtitle'] ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.kanit(
+                      fontSize: 9.5,
+                      color: Colors.grey.shade600,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  note['subtitle'] ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.kanit(fontSize: 9.5, color: Colors.grey.shade600),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const SizedBox(width: 7),
-          Container(
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              color: bgColor,
-              borderRadius: BorderRadius.circular(8),
+            const SizedBox(width: 7),
+            Container(
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: bgColor,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(
+                Icons.chevron_right_rounded,
+                color: primaryBrown,
+                size: 16,
+              ),
             ),
-            child: const Icon(Icons.chevron_right_rounded, color: primaryBrown, size: 16),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
-  );
-}
+    );
+  }
 
   // ============================================================
   // EMPTY NOTE
@@ -965,8 +1064,15 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           Container(
             padding: const EdgeInsets.all(9),
-            decoration: BoxDecoration(color: lightCream, shape: BoxShape.circle),
-            child: const Icon(Icons.sticky_note_2_rounded, color: primaryBrown, size: 22),
+            decoration: BoxDecoration(
+              color: lightCream,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.sticky_note_2_rounded,
+              color: primaryBrown,
+              size: 22,
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -985,7 +1091,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   'dont_forget_notes'.tr(),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.kanit(fontSize: 9.5, color: Colors.grey.shade500),
+                  style: GoogleFonts.kanit(
+                    fontSize: 9.5,
+                    color: Colors.grey.shade500,
+                  ),
                 ),
               ],
             ),

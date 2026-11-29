@@ -1,7 +1,19 @@
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+
+import '../services/oneplace_session.dart';
+import '../services/room_feature_catalog.dart';
+import '../theme/app_theme.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'family_room_screen.dart';
+
+class _JoinRoomException implements Exception {
+  const _JoinRoomException(this.key, {this.args});
+
+  final String key;
+  final Map<String, String>? args;
+}
 
 class JoinRoomScreen extends StatefulWidget {
   const JoinRoomScreen({super.key});
@@ -14,14 +26,11 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
   final TextEditingController _codeController = TextEditingController();
   bool _isLoading = false;
 
-  static const Color brown = Color(0xFF694A47);
-  static const Color lightBrown = Color(0xFF8B6F6B);
-  static const Color cream = Color(0xFFFFF0D3);
-  static const Color offWhite = Color(0xFFF9F7F7);
-  static const Color lightBrownBg = Color(0xFFE8DDD9); // Background coklat muda
-
-  static const int maxFreeMembers = 3;
-  static const int maxPremiumMembers = 6;
+  static Color get brown => AppColors.brown;
+  static Color get lightBrown => AppColors.primary.withOpacity(0.72);
+  static Color get cream => AppColors.cream;
+  static Color get offWhite => AppColors.offWhite;
+  static Color get lightBrownBg => AppColors.header;
 
   @override
   void dispose() {
@@ -29,26 +38,13 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
     super.dispose();
   }
 
-  bool _isEffectivelyPremium(Map<String, dynamic> room) {
-    final isPremium = room['is_premium'] == true;
-    if (!isPremium) return false;
-
-    final expiresAtRaw = room['premium_expires_at'] as String?;
-    if (expiresAtRaw == null) return true;
-
-    final expiresAt = DateTime.tryParse(expiresAtRaw);
-    if (expiresAt == null) return true;
-
-    return expiresAt.isAfter(DateTime.now());
-  }
-
   Future<void> _handleJoin() async {
     final code = _codeController.text.trim().toUpperCase();
 
     if (code.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Masukkan kode room terlebih dahulu')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('room.code_required'.tr())));
       return;
     }
 
@@ -57,7 +53,7 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
     try {
       final supabase = Supabase.instance.client;
       final userId = supabase.auth.currentUser?.id;
-      if (userId == null) throw Exception('User belum login');
+      if (userId == null) throw const _JoinRoomException('room.login_required');
 
       final room = await supabase
           .from('family_room')
@@ -66,65 +62,73 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
           .maybeSingle();
 
       if (room == null) {
-        throw Exception('Kode tidak ditemukan. Cek kembali kode room.');
+        throw const _JoinRoomException('room.not_found');
       }
 
       final roomId = room['id_room'];
-      final isPremium = _isEffectivelyPremium(room);
+      final premiumAktif = OnePlaceSession.premiumAktifFromRow(room);
+      final maxAllowed = OnePlaceSession.batasAnggotaFromRow(room);
 
-      final parentsCount = await supabase.from('parents').select('id_user').eq('id_room', roomId);
-      final childCount = await supabase.from('child').select('id_user').eq('id_room', roomId);
-      final currentCount = parentsCount.length + childCount.length;
-
-      final maxAllowed = isPremium ? maxPremiumMembers : maxFreeMembers;
+      final currentCount = await OnePlaceSession.memberCount(roomId);
 
       if (currentCount >= maxAllowed) {
-        throw Exception(
-          isPremium
-              ? 'Room sudah penuh (maksimal $maxPremiumMembers anggota).'
-              : 'Room sudah penuh. Minta salah satu orang tua upgrade ke Premium lewat halaman Family Room buat nambah anggota.',
+        throw _JoinRoomException(
+          premiumAktif ? 'room.member_limit_premium' : 'room.member_limit_free',
+          args: {'max': '$maxAllowed'},
         );
       }
 
       if (!mounted) return;
-      final confirmed = await _showConfirmDialog(room['nama_room'] ?? 'Room');
+      final roomName =
+          room['nama_room']?.toString() ?? 'room.default_name'.tr();
+      final confirmed = await _showConfirmDialog(roomName);
       if (confirmed != true) {
         setState(() => _isLoading = false);
         return;
       }
 
-      final role = supabase.auth.currentUser?.userMetadata?['role'] as String? ?? 'child';
+      final role =
+          supabase.auth.currentUser?.userMetadata?['role'] as String? ??
+          'child';
       final table = role == 'parents' ? 'parents' : 'child';
 
-      await supabase.from(table).update({
-        'id_room': roomId,
-      }).eq('id_user', userId);
+      await supabase
+          .from(table)
+          .update({'id_room': roomId})
+          .eq('id_user', userId);
 
-      final featuresList = List<String>.from(room['features'] ?? []);
+      final memberCount = await OnePlaceSession.memberCount(roomId);
+      final featuresList = RoomFeatureCatalog.normalizeIds(room['features']);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Berhasil join ke ${room['nama_room']}')),
+          SnackBar(
+            content: Text('room.joined'.tr(namedArgs: {'roomName': roomName})),
+          ),
         );
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
             builder: (_) => FamilyRoomScreen(
               roomId: roomId,
-              roomName: room['nama_room'] ?? 'Family Room',
+              roomName: room['nama_room'] ?? 'room.family_default_name'.tr(),
               enabledFeatureIds: featuresList,
               roomCode: room['kode'],
-              memberCount: currentCount + 1,
+              memberCount: memberCount,
               photoUrl: room['photo_url'],
             ),
           ),
         );
       }
     } catch (e) {
+      debugPrint('Gagal gabung room: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-        );
+        final pesan = e is _JoinRoomException
+            ? e.key.tr(namedArgs: e.args ?? const <String, String>{})
+            : 'room.join_failed'.tr();
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(pesan)));
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -138,22 +142,28 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
         backgroundColor: cream,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Text(
-          'Gabung ke room ini?',
+          'room.confirm_title'.tr(),
           style: GoogleFonts.kanit(fontWeight: FontWeight.w700, fontSize: 14),
         ),
         content: Text(
-          'Kamu akan bergabung ke room "$roomName"',
+          'room.confirm_body'.tr(namedArgs: {'roomName': roomName}),
           style: GoogleFonts.kanit(fontSize: 12),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text('Batal', style: GoogleFonts.kanit(color: Colors.black54)),
+            child: Text(
+              'cancel'.tr(),
+              style: GoogleFonts.kanit(color: Colors.black54),
+            ),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: brown, foregroundColor: Colors.white),
-            child: Text('Gabung', style: GoogleFonts.kanit()),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: brown,
+              foregroundColor: Colors.white,
+            ),
+            child: Text('join_room'.tr(), style: GoogleFonts.kanit()),
           ),
         ],
       ),
@@ -172,7 +182,7 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: cream,
               borderRadius: BorderRadius.only(
                 bottomLeft: Radius.circular(26),
@@ -191,19 +201,37 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
                         child: Container(
                           width: 30,
                           height: 30,
-                          decoration: const BoxDecoration(color: brown, shape: BoxShape.circle),
-                          child: const Icon(Icons.chevron_left_rounded, color: Colors.white, size: 18),
+                          decoration: BoxDecoration(
+                            color: brown,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.chevron_left_rounded,
+                            color: Colors.white,
+                            size: 18,
+                          ),
                         ),
                       ),
                       Text(
-                        'Join Room',
-                        style: GoogleFonts.kanit(fontSize: 14, fontWeight: FontWeight.w700, color: Colors.black87),
+                        'join_room'.tr(),
+                        style: GoogleFonts.kanit(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.black87,
+                        ),
                       ),
                       Container(
                         width: 30,
                         height: 30,
-                        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                        child: const Icon(Icons.notifications_none_rounded, size: 16, color: brown),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.notifications_none_rounded,
+                          size: 16,
+                          color: brown,
+                        ),
                       ),
                     ],
                   ),
@@ -231,13 +259,13 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
                       shape: BoxShape.circle,
                       color: lightBrownBg, // Coklat muda
                     ),
-                    child: const Icon(Icons.home_filled, size: 56, color: brown),
+                    child: Icon(Icons.home_filled, size: 56, color: brown),
                   ),
 
                   const SizedBox(height: 20),
 
                   Text(
-                    'Join a Room',
+                    'room.join_title'.tr(),
                     style: GoogleFonts.kanit(
                       fontSize: 20,
                       fontWeight: FontWeight.w700,
@@ -246,9 +274,13 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Enter the room code shared by your family member to join their room.',
+                    'room.join_hint'.tr(),
                     textAlign: TextAlign.center,
-                    style: GoogleFonts.kanit(fontSize: 12, color: Colors.black54, height: 1.4),
+                    style: GoogleFonts.kanit(
+                      fontSize: 12,
+                      color: Colors.black54,
+                      height: 1.4,
+                    ),
                   ),
 
                   const SizedBox(height: 28),
@@ -257,7 +289,7 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      'Room Code',
+                      'room.code_label'.tr(),
                       style: GoogleFonts.kanit(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -276,7 +308,7 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.person_outline, size: 20, color: brown),
+                        Icon(Icons.person_outline, size: 20, color: brown),
                         const SizedBox(width: 10),
                         Expanded(
                           child: TextField(
@@ -291,7 +323,7 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
                             decoration: InputDecoration(
                               border: InputBorder.none,
                               counterText: '',
-                              hintText: 'e.g. ABC123',
+                              hintText: 'room.code_hint'.tr(),
                               hintStyle: GoogleFonts.kanit(
                                 fontSize: 14,
                                 color: Colors.black38,
@@ -316,17 +348,25 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
                         backgroundColor: brown, // Coklat
                         foregroundColor: Colors.white, // Font putih
                         elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(25),
+                        ),
                       ),
                       child: _isLoading
                           ? const SizedBox(
                               width: 18,
                               height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
                             )
                           : Text(
-                              'Join Room',
-                              style: GoogleFonts.kanit(fontSize: 14, fontWeight: FontWeight.w700),
+                              'join_room'.tr(),
+                              style: GoogleFonts.kanit(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                     ),
                   ),
@@ -344,14 +384,14 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(Icons.lightbulb_outline, size: 24, color: brown),
+                        Icon(Icons.lightbulb_outline, size: 24, color: brown),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                "Don't have a code?",
+                                'room.no_code'.tr(),
                                 style: GoogleFonts.kanit(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
@@ -360,8 +400,11 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                'Ask your family member to invite you.',
-                                style: GoogleFonts.kanit(fontSize: 11, color: Colors.black54),
+                                'room.ask_invite'.tr(),
+                                style: GoogleFonts.kanit(
+                                  fontSize: 11,
+                                  color: Colors.black54,
+                                ),
                               ),
                             ],
                           ),

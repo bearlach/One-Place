@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'home_screen.dart';
 import 'app_bottom_nav.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import 'welcome_screen.dart';
 import 'profile_screen.dart';
 import 'chat_screen.dart';
 
@@ -21,13 +19,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   @override
   void initState() {
     super.initState();
-
-    final user = Supabase.instance.client.auth.currentUser;
-    final userName = user?.userMetadata?['full_name']
-        ?? user?.userMetadata?['name']
-        ?? user?.email
-        ?? 'User';
-    final userRole = user?.userMetadata?['role'] ?? 'Child';
 
     _pages = [
       const HomeScreen(),

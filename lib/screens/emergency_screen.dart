@@ -1,7 +1,12 @@
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+
+import '../theme/app_theme.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+enum _HasilNotifikasiDarurat { terkirim, tanpaPenerima }
 
 class EmergencyScreen extends StatefulWidget {
   const EmergencyScreen({super.key, required this.roomId});
@@ -13,11 +18,24 @@ class EmergencyScreen extends StatefulWidget {
 }
 
 class _EmergencyScreenState extends State<EmergencyScreen> {
-  static const Color brown = Color(0xFF694A47);
-  static const Color cream = Color(0xFFF9F7F7);
+  static Color get cream => AppColors.offWhite;
 
   bool _isSending = false;
   String? _lastStatus;
+  bool _statusError = false;
+  bool _statusWarning = false;
+
+  Color get _statusColor {
+    if (_statusError) return Colors.red.shade700;
+    if (_statusWarning) return Colors.orange.shade800;
+    return Colors.green.shade700;
+  }
+
+  Color get _statusBackgroundColor {
+    if (_statusError) return Colors.red.shade50;
+    if (_statusWarning) return Colors.orange.shade50;
+    return Colors.green.shade50;
+  }
 
   String get _myName {
     final user = Supabase.instance.client.auth.currentUser;
@@ -25,13 +43,18 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
     return (name != null && name.isNotEmpty) ? name : 'Anak';
   }
 
+  void _tampilkanPesan(String pesan) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(pesan)));
+  }
+
   Future<Position?> _getCurrentLocation() async {
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Nyalakan dulu GPS/Location Service di HP kamu')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('emergency.gps_disabled'.tr())));
       }
       return null;
     }
@@ -42,7 +65,7 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
       if (permission == LocationPermission.denied) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Izin lokasi ditolak')),
+            SnackBar(content: Text('emergency.permission_denied'.tr())),
           );
         }
         return null;
@@ -52,9 +75,7 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
     if (permission == LocationPermission.deniedForever) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Izin lokasi diblokir permanen. Aktifkan lewat Settings HP.'),
-          ),
+          SnackBar(content: Text('emergency.permission_blocked'.tr())),
         );
       }
       return null;
@@ -65,39 +86,52 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
     );
   }
 
-  // ============================================================
-  // Kirim notifikasi ke semua ORANG TUA di room ini
-  // ============================================================
-  Future<void> _notifyParents(String locationText) async {
-    try {
-      final supabase = Supabase.instance.client;
-      final myId = supabase.auth.currentUser!.id;
+  Future<_HasilNotifikasiDarurat> _notifyOtherMembers(
+    String? locationText,
+  ) async {
+    final supabase = Supabase.instance.client;
+    final myId = supabase.auth.currentUser!.id;
 
-      final parentsRows = await supabase
-          .from('parents')
-          .select('id_user')
-          .eq('id_room', widget.roomId);
+    final results = await Future.wait([
+      supabase.from('parents').select('id_user').eq('id_room', widget.roomId),
+      supabase.from('child').select('id_user').eq('id_room', widget.roomId),
+    ]);
 
-      final parentIds = List<Map<String, dynamic>>.from(parentsRows)
-          .map((row) => row['id_user'].toString())
-          .toList();
+    final recipientIds = results
+        .expand(
+          (rows) => List<Map<String, dynamic>>.from(
+            rows,
+          ).map((row) => row['id_user']?.toString()),
+        )
+        .whereType<String>()
+        .where((id) => id.isNotEmpty && id != myId)
+        .toSet()
+        .toList();
 
-      if (parentIds.isEmpty) return;
+    if (recipientIds.isEmpty) {
+      return _HasilNotifikasiDarurat.tanpaPenerima;
+    }
 
-      final notifRows = parentIds.map((parentId) => {
+    final notifRows = recipientIds
+        .map(
+          (recipientId) => {
             'id_room': widget.roomId,
-            'id_recipient': parentId,
+            'id_recipient': recipientId,
             'id_sender': myId,
             'type': 'emergency',
             'title': '🚨 Sinyal Darurat',
             'body': '$_myName menekan tombol darurat!',
-            'meta': {'location': locationText},
-          }).toList();
+            'meta': {
+              'location': locationText,
+              'kind': 'emergency',
+              'params': {'sender_name': _myName},
+            },
+          },
+        )
+        .toList();
 
-      await supabase.from('notifications').insert(notifRows);
-    } catch (e) {
-      debugPrint('Gagal kirim notifikasi darurat: $e');
-    }
+    await supabase.from('notifications').insert(notifRows);
+    return _HasilNotifikasiDarurat.terkirim;
   }
 
   Future<void> _sendEmergencyAlert() async {
@@ -107,12 +141,14 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
     setState(() {
       _isSending = true;
       _lastStatus = null;
+      _statusError = false;
+      _statusWarning = false;
     });
 
     try {
       final position = await _getCurrentLocation();
 
-      String locationText = 'Lokasi tidak tersedia';
+      String? locationText;
       if (position != null) {
         final lat = position.latitude;
         final lng = position.longitude;
@@ -125,28 +161,63 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
       }
 
       // Alert ke Group Chat
+      final chatText = locationText != null
+          ? '🚨 $_myName menekan TOMBOL DARURAT!\nLokasi: $locationText'
+          : '🚨 $_myName menekan TOMBOL DARURAT!';
       await Supabase.instance.client.from('messages').insert({
         'room_id': widget.roomId,
         'sender_id': user.id,
         'receiver_id': null,
-        'text': '🚨 $_myName menekan TOMBOL DARURAT!\nLokasi: $locationText',
+        'text': chatText,
       });
 
-      // Notifikasi ke semua orang tua
-      await _notifyParents(locationText);
+      _HasilNotifikasiDarurat hasil;
+      try {
+        hasil = await _notifyOtherMembers(locationText);
+      } catch (e) {
+        debugPrint('Gagal mengirim notifikasi darurat: $e');
+        if (!mounted) return;
+        final pesan = 'emergency.notification_failed'.tr();
+        setState(() {
+          _isSending = false;
+          _statusError = true;
+          _statusWarning = false;
+          _lastStatus = pesan;
+        });
+        _tampilkanPesan(pesan);
+        return;
+      }
 
       if (!mounted) return;
+
+      if (hasil == _HasilNotifikasiDarurat.tanpaPenerima) {
+        final pesan = 'emergency.no_recipients'.tr();
+        setState(() {
+          _isSending = false;
+          _statusError = false;
+          _statusWarning = true;
+          _lastStatus = pesan;
+        });
+        _tampilkanPesan(pesan);
+        return;
+      }
+
       setState(() {
         _isSending = false;
+        _statusError = false;
+        _statusWarning = false;
         _lastStatus = position != null
-            ? 'Sinyal darurat & lokasi berhasil dikirim ke keluarga'
-            : 'Sinyal darurat dikirim (tanpa lokasi)';
+            ? 'emergency.sent_with_location'.tr()
+            : 'emergency.sent_without_location'.tr();
       });
     } catch (e) {
+      debugPrint('Gagal mengirim sinyal darurat: $e');
       if (!mounted) return;
       setState(() {
         _isSending = false;
-        _lastStatus = 'Gagal mengirim sinyal darurat: $e';
+        _statusError = true;
+        _statusWarning = false;
+        _lastStatus = 'emergency.send_failed'.tr();
       });
     }
   }
@@ -160,7 +231,7 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
         elevation: 0,
         iconTheme: const IconThemeData(color: Colors.black),
         title: Text(
-          'Tombol Darurat',
+          'emergency.title'.tr(),
           style: GoogleFonts.kanit(
             fontSize: 15,
             fontWeight: FontWeight.w600,
@@ -204,30 +275,26 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
               const SizedBox(height: 20),
               Text(
                 _isSending
-                    ? 'Mengirim sinyal & lokasi...'
-                    : 'Tekan tombol untuk kirim sinyal darurat\nbeserta lokasimu ke keluarga',
+                    ? 'emergency.sending'.tr()
+                    : 'emergency.instruction'.tr(),
                 textAlign: TextAlign.center,
                 style: GoogleFonts.kanit(fontSize: 12, color: Colors.black54),
               ),
               if (_lastStatus != null) ...[
                 const SizedBox(height: 16),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
                   decoration: BoxDecoration(
-                    color: _lastStatus!.startsWith('Gagal')
-                        ? Colors.red.shade50
-                        : Colors.green.shade50,
+                    color: _statusBackgroundColor,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
                     _lastStatus!,
                     textAlign: TextAlign.center,
-                    style: GoogleFonts.kanit(
-                      fontSize: 11,
-                      color: _lastStatus!.startsWith('Gagal')
-                          ? Colors.red.shade700
-                          : Colors.green.shade700,
-                    ),
+                    style: GoogleFonts.kanit(fontSize: 11, color: _statusColor),
                   ),
                 ),
               ],

@@ -1,9 +1,12 @@
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:easy_localization/easy_localization.dart';
+
+import '../theme/app_theme.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'sign_in_screen.dart';
 import 'main_navigation_screen.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 class SignUpScreen extends StatefulWidget {
   const SignUpScreen({super.key});
@@ -34,7 +37,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
     final now = DateTime.now();
     int age = now.year - _selectedBirthDate!.year;
     if (now.month < _selectedBirthDate!.month ||
-        (now.month == _selectedBirthDate!.month && now.day < _selectedBirthDate!.day)) {
+        (now.month == _selectedBirthDate!.month &&
+            now.day < _selectedBirthDate!.day)) {
       age--;
     }
     return age;
@@ -42,11 +46,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
   String get _formattedBirthDate {
     if (_selectedBirthDate == null) return '';
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
-      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'
-    ];
-    return '${_selectedBirthDate!.day} ${months[_selectedBirthDate!.month - 1]} ${_selectedBirthDate!.year}';
+    final month = DateFormat.MMM(
+      context.locale.languageCode,
+    ).format(DateTime(2024, _selectedBirthDate!.month));
+    return '${_selectedBirthDate!.day} $month ${_selectedBirthDate!.year}';
   }
 
   Future<void> _pickBirthDate() async {
@@ -56,12 +59,12 @@ class _SignUpScreenState extends State<SignUpScreen> {
       initialDate: DateTime(now.year - 10, now.month, now.day),
       firstDate: DateTime(now.year - 100),
       lastDate: now,
-      helpText: 'Pilih Tanggal Lahir',
+      helpText: 'common.select_date_of_birth'.tr(),
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: Color(0xFF694A47), // warna header & tombol kalender
+            colorScheme: ColorScheme.light(
+              primary: AppColors.brown, // warna header & tombol kalender
             ),
           ),
           child: child!,
@@ -85,19 +88,22 @@ class _SignUpScreenState extends State<SignUpScreen> {
     final email = emailController.text.trim();
     final password = passwordController.text;
 
-    if (name.isEmpty || _selectedBirthDate == null || email.isEmpty || password.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please fill in all fields')),
-      );
+    if (name.isEmpty ||
+        _selectedBirthDate == null ||
+        email.isEmpty ||
+        password.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('auth.fill_all_fields'.tr())));
       return;
     }
 
     final age = _calculatedAge!;
 
     if (password.length < 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password must be at least 6 characters')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('auth.password_too_short'.tr())));
       return;
     }
 
@@ -136,9 +142,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
         });
 
         if (response.session != null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Account created! Welcome aboard 🎉')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('auth.account_created'.tr())));
 
           Navigator.pushReplacement(
             context,
@@ -146,9 +152,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
           );
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Account created! Please check your email to confirm, then sign in.'),
-            ),
+            SnackBar(content: Text('auth.check_email_confirm'.tr())),
           );
 
           Navigator.pushReplacement(
@@ -158,14 +162,16 @@ class _SignUpScreenState extends State<SignUpScreen> {
         }
       }
     } on AuthException catch (error) {
+      debugPrint('Sign up AuthException: $error');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.message)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('auth.sign_up_failed'.tr())));
     } catch (error) {
+      debugPrint('Sign up error: $error');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Something went wrong: $error')),
+        SnackBar(content: Text('common.something_went_wrong'.tr())),
       );
     } finally {
       if (mounted) {
@@ -182,63 +188,12 @@ class _SignUpScreenState extends State<SignUpScreen> {
     final topAreaHeight = screenHeight * 0.16;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFFFF0D3),
+      backgroundColor: AppColors.cream,
       body: Stack(
         children: [
           // CREAM BACKGROUND
           Positioned.fill(
-            child: Container(
-              decoration: const BoxDecoration(color: Color(0xFFFFF0D3)),
-            ),
-          ),
-
-          // DEKORASI ATAS
-          Positioned(
-            top: -25,
-            left: -20,
-            child: Container(
-              width: 80,
-              height: 80,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                color: Color(0xFF8B6F6B),
-              ),
-            ),
-          ),
-          Positioned(
-            top: 35,
-            right: 25,
-            child: Container(
-              width: 65,
-              height: 65,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                color: Color(0xFFC7B3B0),
-              ),
-            ),
-          ),
-          Positioned(
-            top: 80,
-            right: 45,
-            child: Container(
-              width: 50,
-              height: 50,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Colors.white, Color(0xFFC7B3B0)],
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.10),
-                    blurRadius: 8,
-                    offset: const ui.Offset(2, 4),
-                  ),
-                ],
-              ),
-            ),
+            child: Container(decoration: BoxDecoration(color: AppColors.cream)),
           ),
 
           // FORM CARD
@@ -249,8 +204,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
             bottom: 0,
             child: Container(
               padding: const EdgeInsets.fromLTRB(20, 22, 20, 16),
-              decoration: const BoxDecoration(
-                color: Color(0xFFF9F7F7),
+              decoration: BoxDecoration(
+                color: AppColors.offWhite,
                 borderRadius: BorderRadius.only(
                   topLeft: Radius.circular(28),
                   topRight: Radius.circular(28),
@@ -262,9 +217,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   children: [
                     Center(
                       child: Text(
-                        'Get Started',
+                        'auth.get_started'.tr(),
                         style: GoogleFonts.darumadropOne(
-                          color: const Color(0xFF694A47),
+                          color: AppColors.brown,
                           fontSize: 24,
                           fontWeight: FontWeight.w400,
                         ),
@@ -272,12 +227,15 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     ),
                     const SizedBox(height: 11),
 
-                    _label('Name'),
+                    _label('common.name'.tr()),
                     const SizedBox(height: 3),
-                    _textField(controller: nameController, hint: 'Enter Name'),
+                    _textField(
+                      controller: nameController,
+                      hint: 'common.enter_name'.tr(),
+                    ),
                     const SizedBox(height: 7),
 
-                    _label('Date of Birth'),
+                    _label('common.date_of_birth'.tr()),
                     const SizedBox(height: 3),
                     GestureDetector(
                       onTap: _pickBirthDate,
@@ -286,30 +244,32 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         padding: const EdgeInsets.symmetric(horizontal: 11),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFFE1E1E1)),
+                          border: Border.all(color: AppColors.divider),
                         ),
                         child: Row(
                           children: [
                             Expanded(
                               child: Text(
                                 _selectedBirthDate == null
-                                    ? 'Select Date of Birth'
+                                    ? 'common.select_date_of_birth'.tr()
                                     : _formattedBirthDate,
                                 style: GoogleFonts.kanit(
-                                  fontSize: _selectedBirthDate == null ? 10 : 11,
+                                  fontSize: _selectedBirthDate == null
+                                      ? 10
+                                      : 11,
                                   color: _selectedBirthDate == null
-                                      ? const Color(0xFFB8B8B8)
-                                      : const Color(0xFF444444),
+                                      ? AppColors.textHint
+                                      : AppColors.textPrimary,
                                   fontWeight: _selectedBirthDate == null
                                       ? FontWeight.w300
                                       : FontWeight.w400,
                                 ),
                               ),
                             ),
-                            const Icon(
+                            Icon(
                               Icons.calendar_today_outlined,
                               size: 15,
-                              color: Color(0xFFB8B8B8),
+                              color: AppColors.textHint,
                             ),
                           ],
                         ),
@@ -317,16 +277,16 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     ),
                     const SizedBox(height: 7),
 
-                    _label('Email'),
+                    _label('common.email'.tr()),
                     const SizedBox(height: 3),
                     _textField(
                       controller: emailController,
-                      hint: 'Enter Email',
+                      hint: 'common.enter_email'.tr(),
                       keyboardType: TextInputType.emailAddress,
                     ),
                     const SizedBox(height: 7),
 
-                    _label('Password'),
+                    _label('common.password'.tr()),
                     const SizedBox(height: 3),
                     SizedBox(
                       height: 37,
@@ -335,13 +295,13 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         obscureText: obscurePassword,
                         style: GoogleFonts.kanit(
                           fontSize: 11,
-                          color: const Color(0xFF444444),
+                          color: AppColors.textPrimary,
                         ),
                         decoration: InputDecoration(
-                          hintText: 'Enter Password',
+                          hintText: 'common.enter_password'.tr(),
                           hintStyle: GoogleFonts.kanit(
                             fontSize: 10,
-                            color: const Color(0xFFB8B8B8),
+                            color: AppColors.textHint,
                             fontWeight: FontWeight.w300,
                           ),
                           suffixIcon: IconButton(
@@ -358,14 +318,17 @@ class _SignUpScreenState extends State<SignUpScreen> {
                               color: Colors.grey,
                             ),
                           ),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 8,
+                          ),
                           enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(8),
-                            borderSide: const BorderSide(color: Color(0xFFE1E1E1)),
+                            borderSide: BorderSide(color: AppColors.divider),
                           ),
                           focusedBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(8),
-                            borderSide: const BorderSide(color: Color(0xFF694A47)),
+                            borderSide: BorderSide(color: AppColors.brown),
                           ),
                         ),
                       ),
@@ -379,20 +342,25 @@ class _SignUpScreenState extends State<SignUpScreen> {
                       child: ElevatedButton(
                         onPressed: isLoading ? null : _signUp,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF694A47),
-                          disabledBackgroundColor: const Color(0xFFB9A29E),
+                          backgroundColor: AppColors.brown,
+                          disabledBackgroundColor: AppColors.divider,
                           foregroundColor: Colors.white,
                           elevation: 0,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
                         child: isLoading
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
                               )
                             : Text(
-                                'Sign up',
+                                'sign_up'.tr(),
                                 style: GoogleFonts.kanit(
                                   color: Colors.white,
                                   fontSize: 12,
@@ -406,19 +374,29 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     // OR CONTINUE WITH
                     Row(
                       children: [
-                        const Expanded(child: Divider(color: Color(0xFFE9E9E9), thickness: 1)),
+                        Expanded(
+                          child: Divider(
+                            color: AppColors.divider,
+                            thickness: 1,
+                          ),
+                        ),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 9),
                           child: Text(
-                            'Or continue with',
+                            'auth.or_continue_with'.tr(),
                             style: GoogleFonts.kanit(
                               fontSize: 10,
-                              color: const Color(0xFFAAAAAA),
+                              color: AppColors.textHint,
                               fontWeight: FontWeight.w300,
                             ),
                           ),
                         ),
-                        const Expanded(child: Divider(color: Color(0xFFE9E9E9), thickness: 1)),
+                        Expanded(
+                          child: Divider(
+                            color: AppColors.divider,
+                            thickness: 1,
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -430,14 +408,22 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         GestureDetector(
                           onTap: () async {
                             try {
-                              await Supabase.instance.client.auth.signInWithOAuth(
-                                OAuthProvider.google,
-                                redirectTo: 'oneplace://login-callback/',
-                              );
+                              await Supabase.instance.client.auth
+                                  .signInWithOAuth(
+                                    OAuthProvider.google,
+                                    redirectTo: kIsWeb
+                                        ? null
+                                        : 'oneplace://login-callback/',
+                                  );
                             } catch (e) {
+                              debugPrint('Google sign in error: $e');
                               if (!mounted) return;
                               ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Google sign in gagal: $e')),
+                                SnackBar(
+                                  content: Text(
+                                    'common.google_sign_in_failed'.tr(),
+                                  ),
+                                ),
                               );
                             }
                           },
@@ -446,7 +432,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                             height: 42,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              border: Border.all(color: const Color(0xFFE5E5E5)),
+                              border: Border.all(color: AppColors.divider),
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Image.asset(
@@ -474,10 +460,14 @@ class _SignUpScreenState extends State<SignUpScreen> {
                             height: 42,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              border: Border.all(color: const Color(0xFFE5E5E5)),
+                              border: Border.all(color: AppColors.divider),
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: const Icon(Icons.apple, size: 21, color: Colors.black),
+                            child: Icon(
+                              Icons.apple,
+                              size: 21,
+                              color: Colors.black,
+                            ),
                           ),
                         ),
                       ],
@@ -490,7 +480,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         onTap: () {
                           Navigator.pushReplacement(
                             context,
-                            MaterialPageRoute(builder: (_) => const SignInScreen()),
+                            MaterialPageRoute(
+                              builder: (_) => const SignInScreen(),
+                            ),
                           );
                         },
                         child: RichText(
@@ -498,18 +490,18 @@ class _SignUpScreenState extends State<SignUpScreen> {
                           text: TextSpan(
                             children: [
                               TextSpan(
-                                text: 'Already have an account? ',
+                                text: 'auth.already_have_account'.tr(),
                                 style: GoogleFonts.kanit(
                                   fontSize: 10,
-                                  color: const Color(0xFFAAAAAA),
+                                  color: AppColors.textHint,
                                   fontWeight: FontWeight.w300,
                                 ),
                               ),
                               TextSpan(
-                                text: 'Sign in',
+                                text: 'sign_in'.tr(),
                                 style: GoogleFonts.kanit(
                                   fontSize: 10,
-                                  color: const Color(0xFF694A47),
+                                  color: AppColors.brown,
                                   fontWeight: FontWeight.w400,
                                 ),
                               ),
@@ -533,7 +525,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
       text,
       style: GoogleFonts.kanit(
         fontSize: 9,
-        color: const Color(0xFF555555),
+        color: AppColors.textSecondary,
         fontWeight: FontWeight.w400,
       ),
     );
@@ -549,22 +541,25 @@ class _SignUpScreenState extends State<SignUpScreen> {
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
-        style: GoogleFonts.kanit(fontSize: 11, color: const Color(0xFF444444)),
+        style: GoogleFonts.kanit(fontSize: 11, color: AppColors.textPrimary),
         decoration: InputDecoration(
           hintText: hint,
           hintStyle: GoogleFonts.kanit(
             fontSize: 10,
-            color: const Color(0xFFB8B8B8),
+            color: AppColors.textHint,
             fontWeight: FontWeight.w300,
           ),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 11,
+            vertical: 8,
+          ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(8),
-            borderSide: const BorderSide(color: Color(0xFFE1E1E1)),
+            borderSide: BorderSide(color: AppColors.divider),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(8),
-            borderSide: const BorderSide(color: Color(0xFF694A47)),
+            borderSide: BorderSide(color: AppColors.brown),
           ),
         ),
       ),

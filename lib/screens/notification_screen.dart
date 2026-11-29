@@ -1,8 +1,15 @@
+import 'dart:convert';
+
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+
+import '../services/push_notification_service.dart';
+import '../theme/app_theme.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'chores_screen.dart';
+import 'chat_detail_screen.dart';
+import 'todo_screen.dart';
 import 'group_chat_screen.dart';
 import 'location_screen.dart';
 
@@ -14,9 +21,9 @@ class NotificationScreen extends StatefulWidget {
 }
 
 class _NotificationScreenState extends State<NotificationScreen> {
-  static const Color brown = Color(0xFF694A47);
-  static const Color cream = Color(0xFFFFF0D3);
-  static const Color offWhite = Color(0xFFF9F7F7);
+  static Color get brown => AppColors.brown;
+  static Color get cream => AppColors.cream;
+  static Color get offWhite => AppColors.offWhite;
 
   bool _isLoading = true;
   List<Map<String, dynamic>> _notifications = [];
@@ -25,6 +32,21 @@ class _NotificationScreenState extends State<NotificationScreen> {
   void initState() {
     super.initState();
     _loadNotifications();
+    PushNotificationService.notificationsChanged.addListener(
+      _refreshNotifications,
+    );
+  }
+
+  @override
+  void dispose() {
+    PushNotificationService.notificationsChanged.removeListener(
+      _refreshNotifications,
+    );
+    super.dispose();
+  }
+
+  void _refreshNotifications() {
+    if (mounted) _loadNotifications();
   }
 
   Future<void> _loadNotifications() async {
@@ -70,7 +92,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
     final id = notif['id_notification'] as String;
     final type = notif['type'] as String? ?? '';
     final roomId = notif['id_room'];
-    final meta = notif['meta'] as Map<String, dynamic>? ?? {};
+    final meta = _notificationMeta(notif);
 
     if (notif['is_read'] != true) {
       Supabase.instance.client
@@ -86,7 +108,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
       case 'chores':
         Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => ChoresScreen(roomId: roomId)),
+          MaterialPageRoute(builder: (_) => TodoScreen(roomId: roomId)),
         );
         break;
 
@@ -113,6 +135,25 @@ class _NotificationScreenState extends State<NotificationScreen> {
           MaterialPageRoute(builder: (_) => LocationScreen(roomId: roomId)),
         );
         break;
+
+      case 'chat_private':
+        final otherUserId = meta['otherUserId'] ?? notif['id_sender'];
+        final otherUserName =
+            meta['otherUserName']?.toString() ??
+            (notif['title'] as String?) ??
+            'unknown_user'.tr();
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ChatDetailScreen(
+              roomId: roomId,
+              otherUserId: otherUserId,
+              otherUserName: otherUserName,
+              otherUserPhoto: meta['otherUserPhoto'] as String?,
+            ),
+          ),
+        );
+        break;
     }
   }
 
@@ -121,6 +162,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
       case 'chores':
         return Icons.checklist_rounded;
       case 'chat_group':
+      case 'chat_private':
         return Icons.chat_bubble_rounded;
       case 'emergency':
         return Icons.warning_amber_rounded;
@@ -134,10 +176,128 @@ class _NotificationScreenState extends State<NotificationScreen> {
       case 'emergency':
         return Colors.redAccent;
       case 'chat_group':
+      case 'chat_private':
         return Colors.blueAccent;
       default:
         return brown;
     }
+  }
+
+  Map<String, dynamic> _notificationMeta(Map<String, dynamic> notif) {
+    final raw = notif['meta'];
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    return const <String, dynamic>{};
+  }
+
+  Map<String, dynamic> _notificationParams(Map<String, dynamic> meta) {
+    final raw = meta['params'];
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    return const <String, dynamic>{};
+  }
+
+  String? _requiredText(Map<String, dynamic> values, String key) {
+    final value = values[key];
+    if (value == null) return null;
+    final text = value.toString();
+    return text.isEmpty ? null : text;
+  }
+
+  String? _chatMediaLabelKey(String media) {
+    switch (media) {
+      case 'voice':
+        return 'notification.chat_media_voice';
+      case 'photo':
+        return 'notification.chat_media_photo';
+      case 'video':
+        return 'notification.chat_media_video';
+      default:
+        return null;
+    }
+  }
+
+  ({String title, String? body}) _localizedNotification(
+    Map<String, dynamic> notif,
+  ) {
+    final fallback = (
+      title: notif['title'] as String? ?? '',
+      body: notif['body'] as String?,
+    );
+    final meta = _notificationMeta(notif);
+    final kind = _requiredText(meta, 'kind');
+    if (kind == null) return fallback;
+
+    final params = _notificationParams(meta);
+    switch (kind) {
+      case 'chore_new':
+        final taskTitle = _requiredText(params, 'title');
+        if (taskTitle == null) break;
+        return (
+          title: 'notification.chore_new_title'.tr(),
+          body: 'notification.chore_new_body'.tr(
+            namedArgs: {'title': taskTitle},
+          ),
+        );
+
+      case 'emergency':
+        final sender = _requiredText(params, 'sender_name');
+        if (sender == null) break;
+        final base = 'notification.emergency_body'.tr(
+          namedArgs: {'sender_name': sender},
+        );
+        final location = _requiredText(meta, 'location');
+        final body = location == null
+            ? '$base\n${'notification.emergency_no_location'.tr()}'
+            : '$base\n${'notification.emergency_location'.tr(namedArgs: {'location': location})}';
+        return (title: 'notification.emergency_title'.tr(), body: body);
+
+      case 'chat_group':
+      case 'chat_private':
+        final sender = _requiredText(params, 'sender_name');
+        final media = _requiredText(params, 'media');
+        if (sender == null || media == null) break;
+
+        final String message;
+        if (media == 'text') {
+          final text = _requiredText(params, 'text');
+          if (text == null) break;
+          message = text;
+        } else {
+          final labelKey = _chatMediaLabelKey(media);
+          if (labelKey == null) break;
+          message = labelKey.tr();
+        }
+
+        final String title;
+        final String bodyKey;
+        if (kind == 'chat_group') {
+          final roomName = _requiredText(meta, 'roomName');
+          if (roomName == null) break;
+          title = 'notification.chat_group_title'.tr(
+            namedArgs: {'room_name': roomName},
+          );
+          bodyKey = 'notification.chat_group_body';
+        } else {
+          title = 'notification.chat_private_title'.tr(
+            namedArgs: {'sender_name': sender},
+          );
+          bodyKey = 'notification.chat_private_body';
+        }
+        return (
+          title: title,
+          body: bodyKey.tr(
+            namedArgs: {'sender_name': sender, 'message': message},
+          ),
+        );
+    }
+    return fallback;
   }
 
   String _timeAgo(String? createdAt) {
@@ -146,11 +306,29 @@ class _NotificationScreenState extends State<NotificationScreen> {
     if (dt == null) return '';
     final diff = DateTime.now().difference(dt);
 
-    if (diff.inMinutes < 1) return 'Baru saja';
-    if (diff.inMinutes < 60) return '${diff.inMinutes} menit lalu';
-    if (diff.inHours < 24) return '${diff.inHours} jam lalu';
-    if (diff.inDays < 7) return '${diff.inDays} hari lalu';
-    return '${dt.day}/${dt.month}/${dt.year}';
+    if (diff.inMinutes < 1) return 'notification.just_now'.tr();
+    if (diff.inMinutes < 60) {
+      return diff.inMinutes == 1
+          ? 'notification.minute_ago'.tr(
+              namedArgs: {'count': '${diff.inMinutes}'},
+            )
+          : 'notification.minutes_ago'.tr(
+              namedArgs: {'count': '${diff.inMinutes}'},
+            );
+    }
+    if (diff.inHours < 24) {
+      return diff.inHours == 1
+          ? 'notification.hour_ago'.tr(namedArgs: {'count': '${diff.inHours}'})
+          : 'notification.hours_ago'.tr(
+              namedArgs: {'count': '${diff.inHours}'},
+            );
+    }
+    if (diff.inDays < 7) {
+      return diff.inDays == 1
+          ? 'notification.day_ago'.tr(namedArgs: {'count': '${diff.inDays}'})
+          : 'notification.days_ago'.tr(namedArgs: {'count': '${diff.inDays}'});
+    }
+    return DateFormat.yMd(context.locale.languageCode).format(dt);
   }
 
   @override
@@ -166,7 +344,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: cream,
               borderRadius: BorderRadius.only(
                 bottomLeft: Radius.circular(26),
@@ -183,13 +361,24 @@ class _NotificationScreenState extends State<NotificationScreen> {
                     child: Container(
                       width: 30,
                       height: 30,
-                      decoration: const BoxDecoration(color: brown, shape: BoxShape.circle),
-                      child: const Icon(Icons.chevron_left_rounded, color: Colors.white, size: 18),
+                      decoration: BoxDecoration(
+                        color: brown,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.chevron_left_rounded,
+                        color: Colors.white,
+                        size: 18,
+                      ),
                     ),
                   ),
                   Text(
-                    'Notifikasi',
-                    style: GoogleFonts.kanit(fontSize: 14, fontWeight: FontWeight.w700, color: Colors.black87),
+                    'notification'.tr(),
+                    style: GoogleFonts.kanit(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.black87,
+                    ),
                   ),
                   const SizedBox(width: 30),
                 ],
@@ -203,8 +392,12 @@ class _NotificationScreenState extends State<NotificationScreen> {
               child: GestureDetector(
                 onTap: _markAllRead,
                 child: Text(
-                  'Tandai dibaca',
-                  style: GoogleFonts.kanit(fontSize: 11, fontWeight: FontWeight.w600, color: brown),
+                  'notification.mark_all_read'.tr(),
+                  style: GoogleFonts.kanit(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: brown,
+                  ),
                 ),
               ),
             ),
@@ -213,8 +406,11 @@ class _NotificationScreenState extends State<NotificationScreen> {
             child: _notifications.isEmpty
                 ? Center(
                     child: Text(
-                      'Belum ada notifikasi',
-                      style: GoogleFonts.kanit(fontSize: 12, color: Colors.black45),
+                      'notification.empty'.tr(),
+                      style: GoogleFonts.kanit(
+                        fontSize: 12,
+                        color: Colors.black45,
+                      ),
                     ),
                   )
                 : ListView.builder(
@@ -224,6 +420,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                       final notif = _notifications[index];
                       final isRead = notif['is_read'] == true;
                       final type = notif['type'] as String? ?? '';
+                      final content = _localizedNotification(notif);
 
                       return GestureDetector(
                         onTap: () => _handleTap(notif),
@@ -231,7 +428,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
                           margin: const EdgeInsets.only(bottom: 8),
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: isRead ? Colors.white : cream.withOpacity(0.5),
+                            color: isRead
+                                ? Colors.white
+                                : cream.withOpacity(0.5),
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(color: Colors.grey.shade100),
                           ),
@@ -244,7 +443,11 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                   color: _colorFor(type).withOpacity(0.12),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                child: Icon(_iconFor(type), size: 18, color: _colorFor(type)),
+                                child: Icon(
+                                  _iconFor(type),
+                                  size: 18,
+                                  color: _colorFor(type),
+                                ),
                               ),
                               const SizedBox(width: 10),
                               Expanded(
@@ -252,26 +455,34 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      notif['title'] as String? ?? '',
+                                      content.title,
                                       style: GoogleFonts.kanit(
                                         fontSize: 12,
-                                        fontWeight: isRead ? FontWeight.w500 : FontWeight.w700,
+                                        fontWeight: isRead
+                                            ? FontWeight.w500
+                                            : FontWeight.w700,
                                         color: Colors.black87,
                                       ),
                                     ),
-                                    if ((notif['body'] as String?)?.isNotEmpty == true) ...[
+                                    if (content.body?.isNotEmpty == true) ...[
                                       const SizedBox(height: 2),
                                       Text(
-                                        notif['body'] as String,
+                                        content.body!,
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
-                                        style: GoogleFonts.kanit(fontSize: 10.5, color: Colors.black54),
+                                        style: GoogleFonts.kanit(
+                                          fontSize: 10.5,
+                                          color: Colors.black54,
+                                        ),
                                       ),
                                     ],
                                     const SizedBox(height: 4),
                                     Text(
                                       _timeAgo(notif['created_at'] as String?),
-                                      style: GoogleFonts.kanit(fontSize: 9, color: Colors.black38),
+                                      style: GoogleFonts.kanit(
+                                        fontSize: 9,
+                                        color: Colors.black38,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -281,7 +492,10 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                   width: 8,
                                   height: 8,
                                   margin: const EdgeInsets.only(top: 2),
-                                  decoration: const BoxDecoration(color: Colors.redAccent, shape: BoxShape.circle),
+                                  decoration: BoxDecoration(
+                                    color: Colors.redAccent,
+                                    shape: BoxShape.circle,
+                                  ),
                                 ),
                             ],
                           ),

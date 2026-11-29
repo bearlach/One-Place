@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:easy_localization/easy_localization.dart';
+
+import '../theme/app_theme.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'main_navigation_screen.dart';
 import 'sign_in_screen.dart';
 import 'sign_up_screen.dart';
-import 'dart:ui';
 
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
@@ -50,13 +52,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             Container(
               width: double.infinity,
               height: double.infinity,
-              decoration: const BoxDecoration(
-                color: Color(0xFFFFF0D3),
-                image: DecorationImage(
-                  image: AssetImage('assets/images/background.png'),
-                  fit: BoxFit.cover,
-                ),
-              ),
+              decoration: BoxDecoration(color: AppColors.cream),
             ),
 
             // Bottom Gradient
@@ -71,8 +67,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      const Color(0xFFFFF0D3).withOpacity(0),
-                      const Color(0xFFFFF0D3).withOpacity(0.6),
+                      AppColors.cream.withOpacity(0),
+                      AppColors.cream.withOpacity(0.6),
                     ],
                   ),
                 ),
@@ -100,9 +96,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                           );
                         },
                         child: Text(
-                          "Later",
+                          'auth.later'.tr(),
                           style: GoogleFonts.kanit(
-                            color: const Color(0xFF694A47),
+                            color: AppColors.brown,
                             fontSize: 16,
                             height: 1.4,
                           ),
@@ -119,19 +115,19 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Text(
-                            "Welcome Back!",
+                            'auth.welcome_back'.tr(),
                             textAlign: TextAlign.center,
                             style: GoogleFonts.darumadropOne(
-                              color: const Color(0xFF694A47),
+                              color: AppColors.brown,
                               fontSize: 30,
                             ),
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            "Enter personal details to your employee account",
+                            'auth.welcome_subtitle'.tr(),
                             textAlign: TextAlign.center,
                             style: GoogleFonts.kanit(
-                              color: const Color(0xFF694A47),
+                              color: AppColors.brown,
                               fontSize: 13,
                               height: 1.4,
                             ),
@@ -165,11 +161,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                     ? Alignment.centerLeft
                                     : Alignment.centerRight,
                                 child: Container(
-                                  width: (constraints.maxWidth / 2 - 4)
-                                      .clamp(0.0, double.infinity),
+                                  width: (constraints.maxWidth / 2 - 4).clamp(
+                                    0.0,
+                                    double.infinity,
+                                  ),
                                   margin: const EdgeInsets.all(3),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFF694A47),
+                                    color: AppColors.brown,
                                     borderRadius: BorderRadius.circular(28),
                                   ),
                                 ),
@@ -182,7 +180,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                       onTap: () => _handleTap('signin'),
                                       child: Center(
                                         child: AnimatedDefaultTextStyle(
-                                          duration: const Duration(milliseconds: 250),
+                                          duration: const Duration(
+                                            milliseconds: 250,
+                                          ),
                                           style: GoogleFonts.kanit(
                                             fontSize: 16,
                                             fontWeight: FontWeight.w500,
@@ -190,9 +190,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                             letterSpacing: 0.5,
                                             color: _selected == 'signin'
                                                 ? Colors.white
-                                                : const Color(0xFF694A47),
+                                                : AppColors.brown,
                                           ),
-                                          child: const Text("Sign In"),
+                                          child: Text('sign_in'.tr()),
                                         ),
                                       ),
                                     ),
@@ -202,16 +202,18 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                       onTap: () => _handleTap('signup'),
                                       child: Center(
                                         child: AnimatedDefaultTextStyle(
-                                          duration: const Duration(milliseconds: 250),
+                                          duration: const Duration(
+                                            milliseconds: 250,
+                                          ),
                                           style: GoogleFonts.kanit(
                                             fontSize: 16,
                                             fontWeight: FontWeight.w500,
                                             letterSpacing: 0.5,
                                             color: _selected == 'signup'
                                                 ? Colors.white
-                                                : const Color(0xFF694A47),
+                                                : AppColors.brown,
                                           ),
-                                          child: const Text("Sign Up"),
+                                          child: Text('sign_up'.tr()),
                                         ),
                                       ),
                                     ),

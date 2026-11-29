@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../theme/app_theme.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -7,6 +9,8 @@ import 'group_chat_screen.dart';
 import 'create_room_screen.dart';
 import 'join_room_screen.dart';
 import 'sign_in_screen.dart';
+import '../services/chat_media.dart';
+import '../services/oneplace_session.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -16,15 +20,16 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  static const Color brown = Color(0xFF694A47);
-  static const Color cream = Color(0xFFFFF0D3);
-  static const Color offWhite = Color(0xFFF9F7F7);
+  static Color get brown => AppColors.brown;
+  static Color get cream => AppColors.cream;
+  static Color get offWhite => AppColors.offWhite;
 
   bool _isLoading = true;
   bool _hasRoom = false;
+  bool _parentInRoom = false;
 
   dynamic _roomId;
-  String _roomName = 'Room';
+  String _roomName = 'chat.room'.tr();
   String? _roomPhotoUrl;
   String? _roomCode;
   List<String> _roomFeatures = [];
@@ -32,6 +37,7 @@ class _ChatScreenState extends State<ChatScreen> {
   List<Map<String, dynamic>> _conversations = [];
   Map<String, String> _memberNames = {};
   Map<String, String?> _memberPhotos = {};
+  int _memberCount = 0;
 
   @override
   void initState() {
@@ -49,46 +55,50 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     try {
-      final role = user.userMetadata?['role'] as String? ?? 'child';
-      final myTable = role == 'child' ? 'child' : 'parents';
-
-      final myRow = await supabase
-          .from(myTable)
-          .select('id_room')
-          .eq('id_user', user.id)
-          .maybeSingle();
-
-      final roomId = myRow?['id_room'];
+      final roomId = await OnePlaceSession.findRoomId(user.id);
 
       if (roomId == null) {
-        if (mounted) setState(() { _hasRoom = false; _isLoading = false; });
+        if (mounted)
+          setState(() {
+            _hasRoom = false;
+            _isLoading = false;
+          });
         return;
       }
 
-      final room = await supabase.from('family_room').select().eq('id_room', roomId).maybeSingle();
+      final parentInRoom = await OnePlaceSession.isParent(roomId, user.id);
+      final memberCount = await OnePlaceSession.memberCount(roomId);
+      final room = await supabase
+          .from('family_room')
+          .select()
+          .eq('id_room', roomId)
+          .maybeSingle();
 
       // 'photo_url' ikut di-select biar bisa dipakai buat avatar
       // member di daftar chat.
       final parentsInRoom = await supabase
-        .from('parents')
-        .select('id_user, nama, photo_url')
-        .eq('id_room', roomId);
+          .from('parents')
+          .select('id_user, nama, photo_url')
+          .eq('id_room', roomId);
 
       final childInRoom = await supabase
-        .from('child')
-        .select('id_user, nama, photo_url')
-        .eq('id_room', roomId);
+          .from('child')
+          .select('id_user, nama, photo_url')
+          .eq('id_room', roomId);
 
       final allMembers = [
         ...List<Map<String, dynamic>>.from(parentsInRoom),
         ...List<Map<String, dynamic>>.from(childInRoom),
       ];
 
-      final otherMembers = allMembers.where((m) => m['id_user'] != user.id).toList();
+      final otherMembers = allMembers
+          .where((m) => m['id_user'] != user.id)
+          .toList();
 
       final memberNames = <String, String>{};
       for (final m in allMembers) {
-        memberNames[m['id_user'] as String] = m['nama'] as String? ?? 'User';
+        memberNames[m['id_user'] as String] =
+            m['nama'] as String? ?? 'unknown_user'.tr();
       }
 
       // Diisi dari kolom 'photo_url' tabel parents/child, bukan
@@ -136,24 +146,35 @@ class _ChatScreenState extends State<ChatScreen> {
 
         conversations.add({
           'member': member,
-          'last_text': lastMsg['text'] as String? ?? '',
+          'last_text': (() {
+            final raw = lastMsg['text'] as String? ?? '';
+            final media = ChatMediaCodec.decode(raw);
+            return media == null
+                ? raw
+                : ChatMediaCodec.notificationLabel(media);
+          })(),
           'last_time': lastMsg['created_at'] as String? ?? '',
           'is_me': lastMsg['sender_id'] == user.id,
         });
       }
 
-      conversations.sort((a, b) => (b['last_time'] as String).compareTo(a['last_time'] as String));
+      conversations.sort(
+        (a, b) =>
+            (b['last_time'] as String).compareTo(a['last_time'] as String),
+      );
 
       if (mounted) {
         setState(() {
           _hasRoom = true;
+          _parentInRoom = parentInRoom;
           _roomId = roomId;
-          _roomName = room?['nama_room'] as String? ?? 'Room';
+          _roomName = room?['nama_room'] as String? ?? 'chat.room'.tr();
           _roomPhotoUrl = room?['photo_url'] as String?;
           _roomCode = room?['kode'] as String?;
           _roomFeatures = List<String>.from(room?['features'] ?? []);
           _members = otherMembers;
           _memberNames = memberNames;
+          _memberCount = memberCount;
           _conversations = conversations;
           _isLoading = false;
           _memberPhotos = memberPhotos;
@@ -188,7 +209,7 @@ class _ChatScreenState extends State<ChatScreen> {
         builder: (_) => ChatDetailScreen(
           roomId: _roomId,
           otherUserId: member['id_user'],
-          otherUserName: member['nama'] as String? ?? 'User',
+          otherUserName: member['nama'] as String? ?? 'unknown_user'.tr(),
           // Foto member ikut dikirim ke ChatDetailScreen, biar
           // avatar di header halaman chat pribadi ikut muncul.
           otherUserPhoto: member['photo_url'] as String?,
@@ -198,23 +219,38 @@ class _ChatScreenState extends State<ChatScreen> {
     _loadData();
   }
 
-  bool get _isParent {
-    final user = Supabase.instance.client.auth.currentUser;
-    final role = user?.userMetadata?['role'] as String? ?? 'child';
-    return role == 'parents';
-  }
+  bool get _isParent => _parentInRoom;
 
   Future<void> _handleRoomAction() async {
-    final user = Supabase.instance.client.auth.currentUser;
+    final supabase = Supabase.instance.client;
+    final user = supabase.auth.currentUser;
     if (user == null) {
-      await Navigator.push(context, MaterialPageRoute(builder: (_) => const SignInScreen()));
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const SignInScreen()),
+      );
       _loadData();
       return;
     }
-    if (_isParent) {
-      await Navigator.push(context, MaterialPageRoute(builder: (_) => const CreateRoomScreen()));
+    final parent = _roomId == null
+        ? (await supabase
+                  .from('parents')
+                  .select('id_user')
+                  .eq('id_user', user.id)
+                  .limit(1))
+              .isNotEmpty
+        : await OnePlaceSession.isParent(_roomId, user.id);
+    _parentInRoom = parent;
+    if (parent) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const CreateRoomScreen()),
+      );
     } else {
-      await Navigator.push(context, MaterialPageRoute(builder: (_) => const JoinRoomScreen()));
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const JoinRoomScreen()),
+      );
     }
     _loadData();
   }
@@ -226,11 +262,9 @@ class _ChatScreenState extends State<ChatScreen> {
     final today = DateTime(now.year, now.month, now.day);
     final msgDay = DateTime(dt.year, dt.month, dt.day);
     if (today == msgDay) {
-      final h = dt.hour.toString().padLeft(2, '0');
-      final m = dt.minute.toString().padLeft(2, '0');
-      return '$h.$m';
+      return DateFormat.jm(context.locale.languageCode).format(dt);
     }
-    return '${dt.day}/${dt.month}';
+    return DateFormat.yMd(context.locale.languageCode).format(dt);
   }
 
   // Avatar bulat kecil buat member: pakai foto kalau ada,
@@ -240,7 +274,7 @@ class _ChatScreenState extends State<ChatScreen> {
       width: 52,
       height: 52,
       decoration: BoxDecoration(
-        color: const Color(0xFF96C1C5),
+        color: AppColors.teal,
         shape: BoxShape.circle,
         image: (photoUrl != null && photoUrl.isNotEmpty)
             ? DecorationImage(image: NetworkImage(photoUrl), fit: BoxFit.cover)
@@ -263,7 +297,10 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return const Scaffold(backgroundColor: cream, body: Center(child: CircularProgressIndicator(color: brown)));
+      return Scaffold(
+        backgroundColor: cream,
+        body: Center(child: CircularProgressIndicator(color: brown)),
+      );
     }
 
     return Scaffold(
@@ -295,7 +332,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.notifications_none_rounded,
                           size: 20,
                           color: brown,
@@ -325,17 +362,23 @@ class _ChatScreenState extends State<ChatScreen> {
                                     Container(
                                       width: 52,
                                       height: 52,
-                                      decoration: const BoxDecoration(
+                                      decoration: BoxDecoration(
                                         color: brown,
                                         shape: BoxShape.circle,
                                       ),
-                                      child: const Icon(Icons.add_rounded, size: 26, color: Colors.white),
+                                      child: Icon(
+                                        Icons.add_rounded,
+                                        size: 26,
+                                        color: Colors.white,
+                                      ),
                                     ),
                                     const SizedBox(height: 6),
                                     SizedBox(
                                       width: 70,
                                       child: Text(
-                                        _isParent ? 'create_room_multiline'.tr() : 'join_room_multiline'.tr(),
+                                        _isParent
+                                            ? 'create_room_multiline'.tr()
+                                            : 'join_room_multiline'.tr(),
                                         textAlign: TextAlign.center,
                                         maxLines: 2,
                                         style: GoogleFonts.kanit(
@@ -367,11 +410,20 @@ class _ChatScreenState extends State<ChatScreen> {
                                           color: brown,
                                           shape: BoxShape.circle,
                                           image: _roomPhotoUrl != null
-                                              ? DecorationImage(image: NetworkImage(_roomPhotoUrl!), fit: BoxFit.cover)
+                                              ? DecorationImage(
+                                                  image: NetworkImage(
+                                                    _roomPhotoUrl!,
+                                                  ),
+                                                  fit: BoxFit.cover,
+                                                )
                                               : null,
                                         ),
                                         child: _roomPhotoUrl == null
-                                            ? const Icon(Icons.house_rounded, color: Colors.white, size: 24)
+                                            ? Icon(
+                                                Icons.house_rounded,
+                                                color: Colors.white,
+                                                size: 24,
+                                              )
                                             : null,
                                       ),
                                       const SizedBox(height: 6),
@@ -394,8 +446,12 @@ class _ChatScreenState extends State<ChatScreen> {
                                 ),
                               ),
                               ..._members.map((member) {
-                                final name = member['nama'] as String? ?? 'User';
-                                final initial = name.isNotEmpty ? name[0].toUpperCase() : '?';
+                                final name =
+                                    member['nama'] as String? ??
+                                    'unknown_user'.tr();
+                                final initial = name.isNotEmpty
+                                    ? name[0].toUpperCase()
+                                    : '?';
                                 final photoUrl = member['photo_url'] as String?;
                                 return GestureDetector(
                                   onTap: () => _goToChatWith(member),
@@ -433,7 +489,7 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Container(
                 width: double.infinity,
                 padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.only(
                     topLeft: Radius.circular(32),
@@ -463,7 +519,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       child: !_hasRoom
                           ? Center(
                               child: Text(
-                                'Create or join a room first\nto start chatting with your family',
+                                'create_or_join_room_first'.tr(),
                                 textAlign: TextAlign.center,
                                 style: GoogleFonts.kanit(
                                   fontSize: 12,
@@ -492,22 +548,33 @@ class _ChatScreenState extends State<ChatScreen> {
                                             color: Colors.white24,
                                             image: _roomPhotoUrl != null
                                                 ? DecorationImage(
-                                                    image: NetworkImage(_roomPhotoUrl!),
+                                                    image: NetworkImage(
+                                                      _roomPhotoUrl!,
+                                                    ),
                                                     fit: BoxFit.cover,
                                                   )
                                                 : null,
                                           ),
                                           child: _roomPhotoUrl == null
-                                              ? const Icon(Icons.house_rounded, color: Colors.white, size: 20)
+                                              ? Icon(
+                                                  Icons.house_rounded,
+                                                  color: Colors.white,
+                                                  size: 20,
+                                                )
                                               : null,
                                         ),
                                         const SizedBox(width: 12),
                                         Expanded(
                                           child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                '$_roomName (Group)',
+                                                'chat.group_title'.tr(
+                                                  namedArgs: {
+                                                    'name': _roomName,
+                                                  },
+                                                ),
                                                 style: GoogleFonts.kanit(
                                                   fontSize: 14,
                                                   fontWeight: FontWeight.w600,
@@ -517,7 +584,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                               ),
                                               const SizedBox(height: 2),
                                               Text(
-                                                '${_memberNames.length} members',
+                                                'group_members_count'.tr(
+                                                  namedArgs: {
+                                                    'count': '$_memberCount',
+                                                  },
+                                                ),
                                                 style: GoogleFonts.kanit(
                                                   fontSize: 11,
                                                   color: Colors.white70,
@@ -526,7 +597,10 @@ class _ChatScreenState extends State<ChatScreen> {
                                             ],
                                           ),
                                         ),
-                                        const Icon(Icons.chevron_right, color: Colors.white70),
+                                        Icon(
+                                          Icons.chevron_right,
+                                          color: Colors.white70,
+                                        ),
                                       ],
                                     ),
                                   ),
@@ -536,7 +610,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                     padding: const EdgeInsets.only(top: 24),
                                     child: Center(
                                       child: Text(
-                                        'No private conversations yet.\nTap a member above to start chatting.',
+                                        'chat.no_private_chats'.tr(),
                                         textAlign: TextAlign.center,
                                         style: GoogleFonts.kanit(
                                           fontSize: 12,
@@ -547,12 +621,20 @@ class _ChatScreenState extends State<ChatScreen> {
                                   )
                                 else
                                   ..._conversations.map((convo) {
-                                    final member = convo['member'] as Map<String, dynamic>;
-                                    final name = member['nama'] as String? ?? 'User';
-                                    final photoUrl = member['photo_url'] as String?;
-                                    final initial = name.isNotEmpty ? name[0].toUpperCase() : '?';
-                                    final lastText = convo['last_text'] as String;
-                                    final lastTime = convo['last_time'] as String;
+                                    final member =
+                                        convo['member'] as Map<String, dynamic>;
+                                    final name =
+                                        member['nama'] as String? ??
+                                        'unknown_user'.tr();
+                                    final photoUrl =
+                                        member['photo_url'] as String?;
+                                    final initial = name.isNotEmpty
+                                        ? name[0].toUpperCase()
+                                        : '?';
+                                    final lastText =
+                                        convo['last_text'] as String;
+                                    final lastTime =
+                                        convo['last_time'] as String;
                                     final isMe = convo['is_me'] as bool;
 
                                     return Padding(
@@ -563,26 +645,35 @@ class _ChatScreenState extends State<ChatScreen> {
                                           padding: const EdgeInsets.all(14),
                                           decoration: BoxDecoration(
                                             color: offWhite,
-                                            borderRadius: BorderRadius.circular(12),
-                                            border: Border.all(color: Colors.grey.shade100),
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                            border: Border.all(
+                                              color: Colors.grey.shade100,
+                                            ),
                                           ),
                                           child: Row(
                                             children: [
                                               SizedBox(
                                                 width: 40,
                                                 height: 40,
-                                                child: _memberAvatar(photoUrl, initial),
+                                                child: _memberAvatar(
+                                                  photoUrl,
+                                                  initial,
+                                                ),
                                               ),
                                               const SizedBox(width: 12),
                                               Expanded(
                                                 child: Column(
-                                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
                                                   children: [
                                                     Text(
                                                       name,
                                                       style: GoogleFonts.kanit(
                                                         fontSize: 14,
-                                                        fontWeight: FontWeight.w600,
+                                                        fontWeight:
+                                                            FontWeight.w600,
                                                         color: Colors.black87,
                                                       ),
                                                     ),
@@ -591,22 +682,37 @@ class _ChatScreenState extends State<ChatScreen> {
                                                       children: [
                                                         Expanded(
                                                           child: Text(
-                                                            isMe ? 'You: $lastText' : lastText,
+                                                            isMe
+                                                                ? 'chat.you_message'.tr(
+                                                                    namedArgs: {
+                                                                      'text':
+                                                                          lastText,
+                                                                    },
+                                                                  )
+                                                                : lastText,
                                                             maxLines: 1,
-                                                            overflow: TextOverflow.ellipsis,
-                                                            style: GoogleFonts.kanit(
-                                                              fontSize: 12,
-                                                              color: Colors.black54,
-                                                            ),
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style:
+                                                                GoogleFonts.kanit(
+                                                                  fontSize: 12,
+                                                                  color: Colors
+                                                                      .black54,
+                                                                ),
                                                           ),
                                                         ),
-                                                        const SizedBox(width: 8),
+                                                        const SizedBox(
+                                                          width: 8,
+                                                        ),
                                                         Text(
                                                           _formatTime(lastTime),
-                                                          style: GoogleFonts.kanit(
-                                                            fontSize: 10,
-                                                            color: Colors.black45,
-                                                          ),
+                                                          style:
+                                                              GoogleFonts.kanit(
+                                                                fontSize: 10,
+                                                                color: Colors
+                                                                    .black45,
+                                                              ),
                                                         ),
                                                       ],
                                                     ),

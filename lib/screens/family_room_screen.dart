@@ -1,21 +1,29 @@
-import 'dart:typed_data';
+import '../theme/app_theme.dart';
 
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'chat_screen.dart';
-import 'study_screen.dart';
-import 'chores_screen.dart';
+import 'main_navigation_screen.dart';
+import 'todo_screen.dart';
 import 'location_screen.dart';
 import 'emergency_screen.dart';
 import 'group_chat_screen.dart';
-import 'reward_screen.dart';
+import 'activity_report_screnn.dart';
+import 'calender_screen.dart';
+import 'gallery_screen.dart';
 import 'premium_screen.dart';
 import 'character_customization_screen.dart';
+import 'recipes_screen.dart';
+import 'meal_planner_screen.dart';
+import '../services/oneplace_session.dart';
+import '../services/premium_gate.dart';
+import '../services/room_feature_catalog.dart';
+import '../services/family_room_service.dart';
+import '../services/payment_service.dart';
 
 class RoomFeature {
   final String id;
@@ -56,11 +64,11 @@ class FamilyRoomScreen extends StatefulWidget {
 }
 
 class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
-  static const Color brown = Color(0xFF694A47);
-  static const Color teal = Color(0xFF96C1C5);
-  static const Color cream = Color(0xFFFFF0D3);
-  static const Color offWhite = Color(0xFFF9F7F7);
-  static const Color gold = Color(0xFFE3B23C);
+  static Color get brown => AppColors.brown;
+  static Color get teal => AppColors.teal;
+  static Color get cream => AppColors.cream;
+  static Color get offWhite => AppColors.offWhite;
+  static Color get gold => AppColors.accent;
 
   late String _roomName;
   String? _photoUrl;
@@ -69,19 +77,26 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
   late List<String> _enabledFeatureIds;
   bool _isAddingFeature = false;
 
+  bool _parentInRoom = false;
+  bool _isRoomOwner = false;
+  bool _isLeavingRoom = false;
   bool _isPremium = false;
   DateTime? _premiumExpiresAt;
+  String? _planName;
   bool _isLoadingPremium = true;
 
-  static const Map<String, String> _iconColumns = {
-    'study': 'study_icon_url',
-    'chores': 'chore_icon_url',
-    'location': 'location_icon_url',
-    'emergency': 'emergency_icon_url',
-  };
+  Map<String, String> get _iconColumns => RoomFeatureCatalog.customIconColumns;
 
   Map<String, String?> _featureIconUrls = {};
   String? _uploadingFeatureId;
+
+  bool _isLoadingTodos = true;
+  List<Map<String, dynamic>> _familyTodos = [];
+  Map<String, String> _memberNames = {};
+  Map<String, String?> _memberPhotos = {};
+  late int _memberCount;
+  int _memberCountRequest = 0;
+  RealtimeChannel? _todosChannel;
 
   @override
   void initState() {
@@ -89,48 +104,205 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
 
     _roomName = widget.roomName;
     _photoUrl = widget.photoUrl;
-    _enabledFeatureIds = List<String>.from(widget.enabledFeatureIds);
+    _enabledFeatureIds = RoomFeatureCatalog.normalizeIds(
+      widget.enabledFeatureIds,
+    );
+    _memberCount = widget.memberCount;
 
     _loadFeatureIcons();
     _loadPremiumStatus();
+    _loadRole();
+    _loadMemberCount();
+    _subscribeTodos();
   }
 
-  bool get _isParent {
-    final user = Supabase.instance.client.auth.currentUser;
-    final role = user?.userMetadata?['role'] as String? ?? 'child';
-    return role == 'parents';
+  @override
+  void dispose() {
+    final channel = _todosChannel;
+    if (channel != null) {
+      Supabase.instance.client.removeChannel(channel);
+    }
+    super.dispose();
+  }
+
+  bool get _isParent => _parentInRoom;
+
+  Future<void> _loadRole() async {
+    final parent = await OnePlaceSession.isParent(widget.roomId);
+    if (!mounted) return;
+    setState(() => _parentInRoom = parent);
+
+    try {
+      final owner = await FamilyRoomService.isRoomOwner(widget.roomId);
+      if (!mounted) return;
+      setState(() => _isRoomOwner = owner);
+    } catch (e) {
+      debugPrint('Gagal cek pemilik room: $e');
+    }
+
+    await _loadFamilyTodos();
+  }
+
+  Future<void> _loadMemberCount() async {
+    final request = ++_memberCountRequest;
+    final count = await FamilyRoomService.memberCount(widget.roomId);
+    if (!mounted || request != _memberCountRequest) return;
+    if (_memberCount != count) setState(() => _memberCount = count);
+  }
+
+  void _subscribeTodos() {
+    _todosChannel =
+        Supabase.instance.client
+            .channel('family-room-todos-${widget.roomId}')
+            .onPostgresChanges(
+              event: PostgresChangeEvent.all,
+              schema: 'public',
+              table: 'todos',
+              filter: PostgresChangeFilter(
+                type: PostgresChangeFilterType.eq,
+                column: 'id_room',
+                value: widget.roomId.toString(),
+              ),
+              callback: (_) => _loadFamilyTodos(),
+            )
+          ..subscribe();
+  }
+
+  Future<void> _loadFamilyTodos() async {
+    final supabase = Supabase.instance.client;
+    final user = supabase.auth.currentUser;
+    if (user == null) return;
+
+    try {
+      final todosQuery = supabase
+          .from('todos')
+          .select()
+          .eq('id_room', widget.roomId);
+
+      final todosData = _isParent
+          ? await todosQuery.order('created_at', ascending: false)
+          : await todosQuery
+                .eq('id_child', user.id)
+                .order('created_at', ascending: false);
+
+      final parentsData = await supabase
+          .from('parents')
+          .select('id_user, nama, photo_url')
+          .eq('id_room', widget.roomId);
+      final childrenData = await supabase
+          .from('child')
+          .select('id_user, nama, photo_url')
+          .eq('id_room', widget.roomId);
+
+      final names = <String, String>{};
+      final photos = <String, String?>{};
+      for (final member in [
+        ...List<Map<String, dynamic>>.from(parentsData),
+        ...List<Map<String, dynamic>>.from(childrenData),
+      ]) {
+        final id = member['id_user']?.toString();
+        if (id == null) continue;
+        names[id] = member['nama'] as String? ?? 'family.member'.tr();
+        photos[id] = member['photo_url'] as String?;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _familyTodos = List<Map<String, dynamic>>.from(todosData);
+        _memberNames = names;
+        _memberPhotos = photos;
+        _isLoadingTodos = false;
+      });
+    } catch (e) {
+      debugPrint('Gagal load todo family room: $e');
+      if (mounted) setState(() => _isLoadingTodos = false);
+    }
+  }
+
+  String _creatorName(Map<String, dynamic> todo) {
+    final id = todo['id_parent']?.toString();
+    if (id != null && _memberNames.containsKey(id)) {
+      return _memberNames[id]!;
+    }
+    return 'profile.role_parent'.tr();
+  }
+
+  String _assignedName(Map<String, dynamic> todo) {
+    final id = todo['id_child']?.toString();
+    if (id != null && _memberNames.containsKey(id)) {
+      return _memberNames[id]!;
+    }
+    return 'gallery_unknown_uploader'.tr();
+  }
+
+  String _formattedDate(dynamic createdAt) {
+    if (createdAt == null) return 'family.todo.date_unknown'.tr();
+    final dt = DateTime.tryParse(createdAt.toString())?.toLocal();
+    if (dt == null) return 'family.todo.date_unknown'.tr();
+    return DateFormat('d MMM yyyy', context.locale.languageCode).format(dt);
+  }
+
+  String _todoStatusKey(String? status) {
+    switch (status) {
+      case 'menunggu_verifikasi':
+        return 'family.todo.status.waiting';
+      case 'selesai':
+        return 'family.todo.status.done';
+      default:
+        return 'family.todo.status.pending';
+    }
+  }
+
+  String _todoStatusLabel(String? status) => _todoStatusKey(status).tr();
+
+  Color _todoStatusColor(String? status) {
+    switch (status) {
+      case 'selesai':
+        return const Color(0xFF4CAF50);
+      case 'menunggu_verifikasi':
+        return gold;
+      default:
+        return teal;
+    }
+  }
+
+  Future<void> _openTodoScreen() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => TodoScreen(roomId: widget.roomId)),
+    );
+    _loadFamilyTodos();
   }
 
   Future<void> _loadPremiumStatus() async {
     try {
       final result = await Supabase.instance.client
           .from('family_room')
-          .select('is_premium, premium_expires_at')
+          .select('is_premium, premium_expires_at, plan_code')
           .eq('id_room', widget.roomId)
           .maybeSingle();
 
       if (!mounted) return;
 
-      bool premium = result?['is_premium'] == true;
-      final expiresAtRaw = result?['premium_expires_at'] as String?;
-      final expiresAt = expiresAtRaw != null ? DateTime.tryParse(expiresAtRaw) : null;
+      final row = result == null
+          ? <String, dynamic>{}
+          : Map<String, dynamic>.from(result as Map);
+      final expiresAt = OnePlaceSession.premiumExpiresAtFromRow(row);
+      final premium = OnePlaceSession.premiumAktifFromRow(row);
 
-      // Kalau premium udah lewat masa berlakunya, anggap nggak
-      // premium lagi di tampilan, dan sekalian bersihkan di database
-      // biar konsisten buat pengecekan di layar lain (misal
-      // JoinRoomScreen) yang cuma baca kolom 'is_premium'.
-      if (premium && expiresAt != null && expiresAt.isBefore(DateTime.now())) {
-        premium = false;
-        Supabase.instance.client
-            .from('family_room')
-            .update({'is_premium': false})
-            .eq('id_room', widget.roomId)
-            .then((_) {}, onError: (_) {});
+      String? planName;
+      if (premium) {
+        final code = result?['plan_code']?.toString().trim();
+        if (code != null && code.isNotEmpty) {
+          planName = await ambilNamaPaketPremium(code);
+          if (!mounted) return;
+        }
       }
 
       setState(() {
         _isPremium = premium;
-        _premiumExpiresAt = expiresAt;
+        _premiumExpiresAt = premium ? expiresAt : null;
+        _planName = premium ? planName : null;
         _isLoadingPremium = false;
       });
     } catch (e) {
@@ -140,7 +312,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
   }
 
   Future<void> _goToPremiumScreen() async {
-    final activated = await Navigator.push<bool>(
+    await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => PremiumScreen(
@@ -151,9 +323,8 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
       ),
     );
 
-    if (activated == true) {
-      _loadPremiumStatus();
-    }
+    if (!mounted) return;
+    await _loadPremiumStatus();
   }
 
   Future<void> _loadFeatureIcons() async {
@@ -198,14 +369,12 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
 
       final Uint8List bytes = await picked.readAsBytes();
 
-      final fileName =
-          '${featureId}_icon_${DateTime.now().millisecondsSinceEpoch}.jpg';
-
       final supabase = Supabase.instance.client;
+      final userId = supabase.auth.currentUser!.id;
+      final fileName =
+          'gallery/${widget.roomId}/$userId/${featureId}_icon_${DateTime.now().millisecondsSinceEpoch}.jpg';
 
-      await supabase.storage
-          .from('room-photos')
-          .uploadBinary(fileName, bytes);
+      await supabase.storage.from('room-photos').uploadBinary(fileName, bytes);
 
       final newUrl = supabase.storage
           .from('room-photos')
@@ -219,17 +388,15 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
       if (!mounted) return;
 
       setState(() {
-        _featureIconUrls = {
-          ..._featureIconUrls,
-          featureId: newUrl,
-        };
+        _featureIconUrls = {..._featureIconUrls, featureId: newUrl};
       });
     } catch (e) {
+      debugPrint('Gagal ganti icon feature: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Gagal ganti icon: $e',
+              'family.feature.icon_update_failed'.tr(),
               style: GoogleFonts.kanit(fontSize: 11),
             ),
           ),
@@ -265,17 +432,18 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Fitur berhasil ditambahkan',
+            'family.feature.added'.tr(),
             style: GoogleFonts.kanit(fontSize: 11),
           ),
         ),
       );
     } catch (e) {
+      debugPrint('Gagal menambah fitur: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Gagal menambah fitur: $e',
+              'family.feature.add_failed'.tr(),
               style: GoogleFonts.kanit(fontSize: 11),
             ),
           ),
@@ -286,39 +454,237 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
     }
   }
 
+  void _tampilkanPesan(String pesan, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(pesan, style: GoogleFonts.kanit(fontSize: 11)),
+        backgroundColor: error ? Colors.red.shade700 : null,
+      ),
+    );
+  }
+
+  Future<void> _konfirmasiKeluarRoom() async {
+    if (_isLeavingRoom) return;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Text(
+          'family.leave.title'.tr(),
+          style: GoogleFonts.kanit(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+        content: Text(
+          'family.leave.confirm'.tr(),
+          style: GoogleFonts.kanit(fontSize: 12, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(
+              'cancel'.tr(),
+              style: GoogleFonts.kanit(fontSize: 11, color: Colors.black54),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(
+              'family.leave.confirm_button'.tr(),
+              style: GoogleFonts.kanit(
+                fontSize: 11,
+                color: Colors.red,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true || !mounted) return;
+    await _prosesKeluarRoom();
+  }
+
+  Future<void> _prosesKeluarRoom() async {
+    setState(() => _isLeavingRoom = true);
+
+    try {
+      final status = await FamilyRoomService.keluarDariRuang(
+        roomId: widget.roomId,
+      );
+
+      if (!mounted) return;
+
+      await _loadMemberCount();
+      if (!mounted) return;
+
+      if (status == LeaveRoomStatus.notMember) {
+        _kembaliKeBeranda('family.leave.not_member'.tr(), error: true);
+        return;
+      }
+
+      _kembaliKeBeranda('family.leave.success'.tr());
+    } on LeaveRoomException catch (e) {
+      if (!mounted) return;
+      if (e.message == FamilyRoomService.ownerTransferMessage) {
+        await _tampilkanDialogAlihkanPemilik();
+        return;
+      }
+      debugPrint('Error proses keluar room: ${e.message}');
+      _tampilkanPesan('family.leave.failed'.tr(), error: true);
+    } catch (e) {
+      debugPrint('Error proses keluar room: $e');
+      _tampilkanPesan('family.leave.retry'.tr(), error: true);
+    } finally {
+      if (mounted) setState(() => _isLeavingRoom = false);
+    }
+  }
+
+  void _kembaliKeBeranda(String pesan, {bool error = false}) {
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
+      (route) => false,
+    );
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(pesan, style: GoogleFonts.kanit(fontSize: 11)),
+        backgroundColor: error ? Colors.orange.shade700 : null,
+      ),
+    );
+  }
+
+  Future<void> _tampilkanDialogAlihkanPemilik() async {
+    setState(() => _isLeavingRoom = true);
+
+    late final List<Map<String, dynamic>> candidates;
+    try {
+      candidates = await FamilyRoomService.calonPemilikBaru(widget.roomId);
+    } catch (e) {
+      debugPrint('Gagal memuat calon pemilik room: $e');
+      if (mounted) {
+        setState(() => _isLeavingRoom = false);
+        _tampilkanPesan(
+          'family.owner.candidates_load_failed'.tr(),
+          error: true,
+        );
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    if (candidates.isEmpty) {
+      setState(() => _isLeavingRoom = false);
+      _tampilkanPesan('family.owner.no_other_parent'.tr(), error: true);
+      return;
+    }
+
+    final newOwnerId = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Text(
+          'family.owner.transfer_title'.tr(),
+          style: GoogleFonts.kanit(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'family.owner.transfer_body'.tr(),
+                style: GoogleFonts.kanit(fontSize: 12, height: 1.4),
+              ),
+              const SizedBox(height: 8),
+              ...candidates.map((candidate) {
+                final id = candidate['id_user']?.toString() ?? '';
+                final name =
+                    candidate['nama']?.toString() ?? 'profile.role_parent'.tr();
+                final photo = candidate['photo_url'] as String?;
+                return ListTile(
+                  leading: CircleAvatar(
+                    backgroundImage: photo != null && photo.isNotEmpty
+                        ? NetworkImage(photo)
+                        : null,
+                    child: photo == null || photo.isEmpty
+                        ? const Icon(Icons.person_outline_rounded, size: 18)
+                        : null,
+                  ),
+                  title: Text(name, style: GoogleFonts.kanit(fontSize: 12)),
+                  onTap: () => Navigator.pop(dialogContext, id),
+                );
+              }),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(
+              'cancel'.tr(),
+              style: GoogleFonts.kanit(fontSize: 11, color: Colors.black54),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted) return;
+    if (newOwnerId == null) {
+      setState(() => _isLeavingRoom = false);
+      return;
+    }
+
+    setState(() => _isLeavingRoom = true);
+    try {
+      await FamilyRoomService.alihkanKepemilikan(
+        roomId: widget.roomId,
+        newOwnerId: newOwnerId,
+      );
+      if (!mounted) return;
+      setState(() => _isRoomOwner = false);
+      await _prosesKeluarRoom();
+    } on LeaveRoomException catch (e) {
+      if (!mounted) return;
+      debugPrint('Error alihkan lalu keluar room: ${e.message}');
+      _tampilkanPesan('family.leave.failed'.tr(), error: true);
+    } catch (e) {
+      debugPrint('Error alihkan lalu keluar room: $e');
+      _tampilkanPesan('family.leave.retry'.tr(), error: true);
+    } finally {
+      if (mounted) setState(() => _isLeavingRoom = false);
+    }
+  }
+
   Future<void> _removeFeature(String featureId) async {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         title: Text(
-          'Hapus Fitur',
-          style: GoogleFonts.kanit(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
+          'family.feature.remove_title'.tr(),
+          style: GoogleFonts.kanit(fontSize: 14, fontWeight: FontWeight.w600),
         ),
         content: Text(
-          'Fitur ini akan dihapus dari room. Yakin?',
+          'family.feature.remove_confirm'.tr(),
           style: GoogleFonts.kanit(fontSize: 12),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
             child: Text(
-              'Batal',
-              style: GoogleFonts.kanit(
-                fontSize: 11,
-                color: Colors.black54,
-              ),
+              'cancel'.tr(),
+              style: GoogleFonts.kanit(fontSize: 11, color: Colors.black54),
             ),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
             child: Text(
-              'Hapus',
+              'delete'.tr(),
               style: GoogleFonts.kanit(
                 fontSize: 11,
                 color: Colors.red,
@@ -335,8 +701,9 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
     setState(() => _isAddingFeature = true);
 
     try {
-      final updated =
-          _enabledFeatureIds.where((id) => id != featureId).toList();
+      final updated = _enabledFeatureIds
+          .where((id) => id != featureId)
+          .toList();
 
       final result = await Supabase.instance.client
           .from('family_room')
@@ -357,17 +724,18 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Fitur berhasil dihapus',
+            'family.feature.removed'.tr(),
             style: GoogleFonts.kanit(fontSize: 11),
           ),
         ),
       );
     } catch (e) {
+      debugPrint('Gagal menghapus fitur: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Gagal menghapus fitur: $e',
+              'family.feature.remove_failed'.tr(),
               style: GoogleFonts.kanit(fontSize: 11),
             ),
           ),
@@ -395,14 +763,12 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
 
       final Uint8List bytes = await picked.readAsBytes();
 
-      final fileName =
-          'room_${DateTime.now().millisecondsSinceEpoch}.jpg';
-
       final supabase = Supabase.instance.client;
+      final userId = supabase.auth.currentUser!.id;
+      final fileName =
+          'gallery/${widget.roomId}/$userId/room_${DateTime.now().millisecondsSinceEpoch}.jpg';
 
-      await supabase.storage
-          .from('room-photos')
-          .uploadBinary(fileName, bytes);
+      await supabase.storage.from('room-photos').uploadBinary(fileName, bytes);
 
       final newUrl = supabase.storage
           .from('room-photos')
@@ -410,9 +776,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
 
       await supabase
           .from('family_room')
-          .update({
-            'photo_url': newUrl,
-          })
+          .update({'photo_url': newUrl})
           .eq('id_room', widget.roomId);
 
       if (!mounted) return;
@@ -421,14 +785,13 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
         _photoUrl = newUrl;
       });
     } catch (e) {
+      debugPrint('Gagal ganti foto room: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Gagal ganti foto: $e',
-              style: GoogleFonts.kanit(
-                fontSize: 11,
-              ),
+              'family.photo.update_failed'.tr(),
+              style: GoogleFonts.kanit(fontSize: 11),
             ),
           ),
         );
@@ -443,59 +806,40 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
   }
 
   Future<void> _editRoomName() async {
-    final controller = TextEditingController(
-      text: _roomName,
-    );
+    final controller = TextEditingController(text: _roomName);
 
     final newName = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         title: Text(
-          'Edit Nama Room',
-          style: GoogleFonts.kanit(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
+          'family.room.edit_name_title'.tr(),
+          style: GoogleFonts.kanit(fontSize: 14, fontWeight: FontWeight.w600),
         ),
         content: TextField(
           controller: controller,
           autofocus: true,
-          style: GoogleFonts.kanit(
-            fontSize: 12,
-          ),
+          style: GoogleFonts.kanit(fontSize: 12),
           decoration: InputDecoration(
-            hintText: 'Nama room',
-            hintStyle: GoogleFonts.kanit(
-              fontSize: 12,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
+            hintText: 'room.name_label'.tr(),
+            hintStyle: GoogleFonts.kanit(fontSize: 12),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(
-              'Batal',
-              style: GoogleFonts.kanit(
-                fontSize: 11,
-                color: Colors.black54,
-              ),
+              'cancel'.tr(),
+              style: GoogleFonts.kanit(fontSize: 11, color: Colors.black54),
             ),
           ),
           TextButton(
             onPressed: () {
-              Navigator.pop(
-                context,
-                controller.text.trim(),
-              );
+              Navigator.pop(context, controller.text.trim());
             },
             child: Text(
-              'Simpan',
+              'save'.tr(),
               style: GoogleFonts.kanit(
                 fontSize: 11,
                 color: brown,
@@ -507,18 +851,14 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
       ),
     );
 
-    if (newName == null ||
-        newName.isEmpty ||
-        newName == _roomName) {
+    if (newName == null || newName.isEmpty || newName == _roomName) {
       return;
     }
 
     try {
       await Supabase.instance.client
           .from('family_room')
-          .update({
-            'nama_room': newName,
-          })
+          .update({'nama_room': newName})
           .eq('id_room', widget.roomId);
 
       if (!mounted) return;
@@ -527,14 +867,13 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
         _roomName = newName;
       });
     } catch (e) {
+      debugPrint('Gagal update nama room: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Gagal update nama: $e',
-              style: GoogleFonts.kanit(
-                fontSize: 11,
-              ),
+              'family.room.name_update_failed'.tr(),
+              style: GoogleFonts.kanit(fontSize: 11),
             ),
           ),
         );
@@ -545,145 +884,130 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
   void _copyRoomCode() {
     if (widget.roomCode == null) return;
 
-    Clipboard.setData(
-      ClipboardData(
-        text: widget.roomCode!,
-      ),
-    );
+    Clipboard.setData(ClipboardData(text: widget.roomCode!));
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Kode room berhasil disalin',
-          style: GoogleFonts.kanit(
-            fontSize: 11,
-          ),
+          'family.room.code_copied'.tr(),
+          style: GoogleFonts.kanit(fontSize: 11),
         ),
       ),
     );
   }
 
-  List<RoomFeature> _allFeatures(
-    BuildContext context,
-  ) =>
-      [
-        RoomFeature(
-          id: 'group_chat',
-          label: 'Group Chat',
-          icon: Icons.chat_bubble_rounded,
-          iconColor: brown,
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => GroupChatScreen(
-                  roomId: widget.roomId,
-                  roomName: _roomName,
-                  roomPhotoUrl: _photoUrl,
-                  memberNames: const {},
-                  memberPhotos: const {},
-                ),
-              ),
-            );
-          },
-        ),
-        RoomFeature(
-          id: 'study',
-          label: 'Study & Nilai',
-          icon: Icons.menu_book_rounded,
-          iconColor: teal,
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => StudyScreen(
-                  roomId: widget.roomId,
-                ),
-              ),
-            );
-          },
-        ),
-        RoomFeature(
-          id: 'chores',
-          label: 'Chores & Tugas',
-          icon: Icons.checklist_rounded,
-          iconColor: brown,
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => ChoresScreen(
-                  roomId: widget.roomId,
-                ),
-              ),
-            );
-          },
-        ),
-        RoomFeature(
-          id: 'location',
-          label: 'Lokasi Keluarga',
-          icon: Icons.location_on_rounded,
-          iconColor: teal,
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => LocationScreen(
-                  roomId: widget.roomId,
-                ),
-              ),
-            );
-          },
-        ),
-        RoomFeature(
-          id: 'emergency',
-          label: 'Tombol Darurat',
-          icon: Icons.warning_amber_rounded,
-          iconColor: Colors.red,
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => EmergencyScreen(
-                  roomId: widget.roomId,
-                ),
-              ),
-            );
-          },
-        ),
-        RoomFeature(
-          id: 'reward',
-          label: 'Reward',
-          icon: Icons.emoji_events_rounded,
-          iconColor: teal,
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => RewardScreen(
-                  roomId: widget.roomId,
-                ),
-              ),
-            );
-          },
-        ),
-        RoomFeature(
-          id: 'character',
-          label: 'Karakter',
-          icon: Icons.face_retouching_natural_rounded,
-          iconColor: gold,
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => CharacterCustomizationScreen(
-                  roomId: widget.roomId,
-                ),
-              ),
-            );
-          },
-        ),
-      ];
+  List<RoomFeature> _allFeatures(BuildContext context) {
+    final taps = <String, VoidCallback>{
+      RoomFeatureCatalog.groupChatId: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => GroupChatScreen(
+              roomId: widget.roomId,
+              roomName: _roomName,
+              roomPhotoUrl: _photoUrl,
+              memberNames: _memberNames,
+              memberPhotos: _memberPhotos,
+            ),
+          ),
+        );
+      },
+      RoomFeatureCatalog.choresId: _openTodoScreen,
+      RoomFeatureCatalog.recipesId: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => RecipesScreen(
+              roomId: widget.roomId.toString(),
+              roomName: _roomName,
+            ),
+          ),
+        );
+      },
+      RoomFeatureCatalog.mealPlannerId: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => MealPlannerScreen(
+              roomId: widget.roomId.toString(),
+              roomName: _roomName,
+            ),
+          ),
+        );
+      },
+      RoomFeatureCatalog.locationId: () async {
+        final premium = await OnePlaceSession.isRoomPremium(widget.roomId);
+        if (!premium && context.mounted) {
+          await showPremiumRequiredDialog(
+            context,
+            roomId: widget.roomId,
+            roomName: _roomName,
+            isParent: _isParent,
+            message: 'home.location_premium_required'.tr(),
+          );
+          if (context.mounted) _loadPremiumStatus();
+          return;
+        }
+        if (!context.mounted) return;
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => LocationScreen(roomId: widget.roomId),
+          ),
+        );
+      },
+      RoomFeatureCatalog.emergencyId: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => EmergencyScreen(roomId: widget.roomId),
+          ),
+        );
+      },
+      RoomFeatureCatalog.activityReportId: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const ActivityReportScreen()),
+        );
+      },
+      RoomFeatureCatalog.calendarId: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => CalenderScreen(roomId: widget.roomId),
+          ),
+        );
+      },
+      RoomFeatureCatalog.galleryId: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => GalleryScreen(roomId: widget.roomId),
+          ),
+        );
+      },
+      RoomFeatureCatalog.characterId: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => CharacterCustomizationScreen(roomId: widget.roomId),
+          ),
+        );
+      },
+    };
+
+    return RoomFeatureCatalog.all
+        .map(
+          (definition) => RoomFeature(
+            id: definition.id,
+            label: definition.label,
+            icon: definition.icon,
+            iconColor: definition.iconColor,
+            onTap: taps[definition.id] ?? () {},
+          ),
+        )
+        .toList();
+  }
 
   Widget _buildFeatureIcon(RoomFeature feature) {
     final customUrl = _featureIconUrls[feature.id];
@@ -708,29 +1032,25 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
         color: feature.iconColor.withOpacity(0.1),
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Icon(
-        feature.icon,
-        size: 18,
-        color: feature.iconColor,
-      ),
+      child: Icon(feature.icon, size: 18, color: feature.iconColor),
     );
   }
 
   // ============================================================
   // Banner upgrade Premium.
-  // Cuma muncul buat orang tua, selama room belum premium.
+  // Cuma muncul buat admin ruang, selama room belum premium.
   // ============================================================
   Widget _buildPremiumBanner() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: GestureDetector(
-        onTap: _goToPremiumScreen,
+        onTap: _isRoomOwner ? _goToPremiumScreen : null,
         child: Container(
           width: double.infinity,
           padding: const EdgeInsets.all(14),
           margin: const EdgeInsets.only(bottom: 12),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
+            gradient: LinearGradient(
               colors: [gold, brown],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
@@ -752,28 +1072,28 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                   color: Colors.white.withOpacity(0.2),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.workspace_premium_rounded,
                   color: Colors.white,
                   size: 20,
                 ),
               ),
-              const SizedBox(width: 10),
+              SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Upgrade ke Premium',
+                      'premium.upgrade'.tr(),
                       style: GoogleFonts.kanit(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: Colors.white,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    SizedBox(height: 2),
                     Text(
-                      'Sampai 6 anggota + fitur Karakter',
+                      'family.premium.banner_subtitle'.tr(),
                       style: GoogleFonts.kanit(
                         fontSize: 9.5,
                         color: Colors.white.withOpacity(0.85),
@@ -782,10 +1102,234 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 18),
+              Icon(Icons.chevron_right_rounded, color: Colors.white, size: 18),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildFamilyTodoSection() {
+    final todos = _familyTodos.take(5).toList();
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(13),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.checklist_rounded, size: 15, color: brown),
+              SizedBox(width: 6),
+              Text(
+                'chores'.tr(),
+                style: GoogleFonts.kanit(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.black45,
+                  letterSpacing: 1,
+                ),
+              ),
+              const Spacer(),
+              GestureDetector(
+                onTap: _openTodoScreen,
+                child: Text(
+                  'see_all'.tr(),
+                  style: GoogleFonts.kanit(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: brown,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 10),
+          if (_isLoadingTodos)
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Center(
+                child: SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: brown,
+                  ),
+                ),
+              ),
+            )
+          else if (todos.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              decoration: BoxDecoration(
+                color: offWhite,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.checklist_rounded,
+                    size: 20,
+                    color: Colors.black26,
+                  ),
+                  SizedBox(height: 5),
+                  Text(
+                    _isParent
+                        ? 'family.todo.empty_parent'.tr()
+                        : 'family.todo.empty_child'.tr(),
+                    style: GoogleFonts.kanit(
+                      fontSize: 10,
+                      color: Colors.black45,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            ...todos.map(
+              (todo) => GestureDetector(
+                onTap: _openTodoScreen,
+                child: Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: offWhite,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.grey.shade100),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            (todo['status'] as String?) == 'selesai'
+                                ? Icons.check_circle_rounded
+                                : Icons.radio_button_unchecked_rounded,
+                            size: 15,
+                            color: _todoStatusColor(todo['status'] as String?),
+                          ),
+                          SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              todo['judul'] as String? ?? 'home.untitled'.tr(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.kanit(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.black87,
+                              ),
+                            ),
+                          ),
+                          SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _todoStatusColor(
+                                todo['status'] as String?,
+                              ).withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              _todoStatusLabel(todo['status'] as String?),
+                              style: GoogleFonts.kanit(
+                                fontSize: 8,
+                                fontWeight: FontWeight.w600,
+                                color: _todoStatusColor(
+                                  todo['status'] as String?,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if ((todo['deskripsi_tugas'] as String?)?.isNotEmpty ==
+                          true) ...[
+                        SizedBox(height: 5),
+                        Text(
+                          todo['deskripsi_tugas'] as String,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.kanit(
+                            fontSize: 9.5,
+                            color: Colors.black54,
+                          ),
+                        ),
+                      ],
+                      SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.person_outline_rounded,
+                            size: 10,
+                            color: Colors.black38,
+                          ),
+                          SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              'family.todo.created_by'.tr(
+                                namedArgs: {'name': _creatorName(todo)},
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.kanit(
+                                fontSize: 8.5,
+                                color: Colors.black45,
+                              ),
+                            ),
+                          ),
+                          SizedBox(width: 8),
+                          Icon(
+                            Icons.calendar_today_rounded,
+                            size: 10,
+                            color: Colors.black38,
+                          ),
+                          SizedBox(width: 3),
+                          Text(
+                            _formattedDate(todo['created_at']),
+                            style: GoogleFonts.kanit(
+                              fontSize: 8.5,
+                              color: Colors.black45,
+                            ),
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: 3),
+                      Text(
+                        'family.todo.assigned_to'.tr(
+                          namedArgs: {'name': _assignedName(todo)},
+                        ),
+                        style: GoogleFonts.kanit(
+                          fontSize: 8.5,
+                          color: Colors.black38,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -794,29 +1338,28 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
   Widget build(BuildContext context) {
     final allFeatures = _allFeatures(context);
 
-    // Fitur Karakter cuma boleh tampil/ditambah selama room premium.
-    // Kalau premium-nya habis, fitur ini otomatis disembunyikan lagi
-    // dari daftar tanpa perlu dihapus dari 'enabledFeatureIds' --
-    // begitu di-upgrade lagi, fiturnya langsung muncul lagi sendiri.
     final features = allFeatures
         .where(
           (f) =>
-              (f.id == 'group_chat' || _enabledFeatureIds.contains(f.id)) &&
-              (f.id != 'character' || _isPremium),
+              (RoomFeatureCatalog.isAlwaysOn(f.id) ||
+                  _enabledFeatureIds.contains(f.id)) &&
+              RoomFeatureCatalog.canView(f.id, isParent: _isParent) &&
+              (!RoomFeatureCatalog.isPremiumFeature(f.id) || _isPremium),
         )
         .toList();
 
     final availableToAdd = allFeatures
         .where(
           (f) =>
-              f.id != 'group_chat' &&
+              !RoomFeatureCatalog.isAlwaysOn(f.id) &&
               !_enabledFeatureIds.contains(f.id) &&
-              (f.id != 'character' || _isPremium),
+              RoomFeatureCatalog.canView(f.id, isParent: _isParent) &&
+              (!RoomFeatureCatalog.isPremiumFeature(f.id) || _isPremium),
         )
         .toList();
 
     final showAddSection = _isParent && availableToAdd.isNotEmpty;
-    final showPremiumBanner = _isParent && !_isLoadingPremium && !_isPremium;
+    final showPremiumBanner = _isRoomOwner && !_isLoadingPremium && !_isPremium;
 
     return Scaffold(
       backgroundColor: offWhite,
@@ -829,7 +1372,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                 Container(
                   width: double.infinity,
                   height: 80,
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     color: cream,
                     borderRadius: BorderRadius.only(
                       bottomLeft: Radius.circular(24),
@@ -837,9 +1380,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                     ),
                   ),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     child: Row(
                       children: [
                         GestureDetector(
@@ -848,10 +1389,9 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                             padding: const EdgeInsets.all(6),
                             decoration: BoxDecoration(
                               color: Colors.white,
-                              borderRadius:
-                                  BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(8),
                             ),
-                            child: const Icon(
+                            child: Icon(
                               Icons.chevron_left_rounded,
                               size: 20,
                               color: brown,
@@ -860,42 +1400,45 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                         ),
                         const Spacer(),
                         if (_isPremium)
-                          GestureDetector(
-                            onTap: _isParent ? _goToPremiumScreen : null,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                              margin: const EdgeInsets.only(right: 8),
-                              decoration: BoxDecoration(
-                                color: gold.withOpacity(0.15),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.workspace_premium_rounded, size: 13, color: gold),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    'Premium',
-                                    style: GoogleFonts.kanit(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w600,
-                                      color: gold,
-                                    ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 6,
+                            ),
+                            margin: const EdgeInsets.only(right: 8),
+                            decoration: BoxDecoration(
+                              color: gold.withOpacity(0.15),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.workspace_premium_rounded,
+                                  size: 13,
+                                  color: gold,
+                                ),
+                                SizedBox(width: 4),
+                                Text(
+                                  'family.premium.badge'.tr(),
+                                  style: GoogleFonts.kanit(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                    color: gold,
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         Container(
                           padding: const EdgeInsets.all(6),
                           decoration: BoxDecoration(
                             color: Colors.white,
-                            borderRadius:
-                                BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(8),
                           ),
                           child: Stack(
                             clipBehavior: Clip.none,
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.notifications_none_rounded,
                                 size: 20,
                                 color: brown,
@@ -906,8 +1449,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                                 child: Container(
                                   width: 6,
                                   height: 6,
-                                  decoration:
-                                      const BoxDecoration(
+                                  decoration: BoxDecoration(
                                     color: Colors.redAccent,
                                     shape: BoxShape.circle,
                                   ),
@@ -926,9 +1468,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                   right: 0,
                   child: Center(
                     child: GestureDetector(
-                      onTap: _isUploadingPhoto
-                          ? null
-                          : _pickAndUploadPhoto,
+                      onTap: _isUploadingPhoto ? null : _pickAndUploadPhoto,
                       child: Stack(
                         clipBehavior: Clip.none,
                         children: [
@@ -938,14 +1478,10 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               color: Colors.white,
-                              border: Border.all(
-                                color: Colors.white,
-                                width: 3,
-                              ),
+                              border: Border.all(color: Colors.white, width: 3),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.black
-                                      .withOpacity(0.08),
+                                  color: Colors.black.withOpacity(0.08),
                                   blurRadius: 8,
                                   offset: const Offset(0, 3),
                                 ),
@@ -953,14 +1489,10 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                             ),
                             child: ClipOval(
                               child: _photoUrl != null
-                                  ? Image.network(
-                                      _photoUrl!,
-                                      fit: BoxFit.cover,
-                                    )
+                                  ? Image.network(_photoUrl!, fit: BoxFit.cover)
                                   : Container(
-                                      color:
-                                          const Color(0xFFF0E4DC),
-                                      child: const Icon(
+                                      color: AppColors.header,
+                                      child: Icon(
                                         Icons.house_rounded,
                                         size: 28,
                                         color: brown,
@@ -969,10 +1501,9 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                             ),
                           ),
                           if (_isUploadingPhoto)
-                            const Positioned.fill(
+                            Positioned.fill(
                               child: Center(
-                                child:
-                                    CircularProgressIndicator(
+                                child: CircularProgressIndicator(
                                   strokeWidth: 2,
                                   color: brown,
                                 ),
@@ -982,14 +1513,12 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                             bottom: 0,
                             right: 0,
                             child: Container(
-                              padding:
-                                  const EdgeInsets.all(5),
-                              decoration:
-                                  const BoxDecoration(
+                              padding: const EdgeInsets.all(5),
+                              decoration: BoxDecoration(
                                 color: brown,
                                 shape: BoxShape.circle,
                               ),
-                              child: const Icon(
+                              child: Icon(
                                 Icons.edit_rounded,
                                 size: 11,
                                 color: Colors.white,
@@ -1003,31 +1532,26 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 45),
+            SizedBox(height: 45),
             Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
               child: GestureDetector(
                 onTap: _editRoomName,
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius:
-                        BorderRadius.circular(13),
+                    borderRadius: BorderRadius.circular(13),
                     boxShadow: [
                       BoxShadow(
-                        color:
-                            Colors.black.withOpacity(0.03),
+                        color: Colors.black.withOpacity(0.03),
                         blurRadius: 8,
                         offset: const Offset(0, 3),
                       ),
                     ],
                   ),
                   child: Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
@@ -1036,93 +1560,87 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                               _roomName,
                               style: GoogleFonts.kanit(
                                 fontSize: 15,
-                                fontWeight:
-                                    FontWeight.w700,
+                                fontWeight: FontWeight.w700,
                                 color: Colors.black87,
                               ),
                             ),
                           ),
-                          const Icon(
+                          Icon(
                             Icons.edit_rounded,
                             size: 14,
                             color: Colors.black38,
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
+                      SizedBox(height: 8),
                       Row(
                         children: [
                           Container(
-                            padding:
-                                const EdgeInsets.symmetric(
+                            padding: const EdgeInsets.symmetric(
                               horizontal: 9,
                               vertical: 6,
                             ),
                             decoration: BoxDecoration(
                               color: cream,
-                              borderRadius:
-                                  BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(8),
                             ),
                             child: Row(
                               children: [
-                                const Icon(
+                                Icon(
                                   Icons.people_outline_rounded,
                                   size: 14,
                                   color: brown,
                                 ),
-                                const SizedBox(width: 4),
+                                SizedBox(width: 4),
                                 Text(
-                                  '${widget.memberCount} Anggota',
-                                  style:
-                                      GoogleFonts.kanit(
+                                  'group_members_count'.tr(
+                                    namedArgs: {
+                                      'count': _memberCount.toString(),
+                                    },
+                                  ),
+                                  style: GoogleFonts.kanit(
                                     fontSize: 10,
-                                    fontWeight:
-                                        FontWeight.w600,
+                                    fontWeight: FontWeight.w600,
                                     color: brown,
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          SizedBox(width: 8),
                           if (widget.roomCode != null)
                             GestureDetector(
                               onTap: _copyRoomCode,
                               child: Container(
-                                padding:
-                                    const EdgeInsets.symmetric(
+                                padding: const EdgeInsets.symmetric(
                                   horizontal: 9,
                                   vertical: 6,
                                 ),
                                 decoration: BoxDecoration(
                                   color: offWhite,
-                                  borderRadius:
-                                      BorderRadius.circular(8),
+                                  borderRadius: BorderRadius.circular(8),
                                   border: Border.all(
-                                    color:
-                                        Colors.grey.shade200,
+                                    color: Colors.grey.shade200,
                                   ),
                                 ),
                                 child: Row(
                                   children: [
-                                    const Icon(
+                                    Icon(
                                       Icons.vpn_key_rounded,
                                       size: 14,
                                       color: Colors.black54,
                                     ),
-                                    const SizedBox(width: 4),
+                                    SizedBox(width: 4),
                                     Text(
                                       widget.roomCode!,
-                                      style:
-                                          GoogleFonts.kanit(
+                                      style: GoogleFonts.kanit(
                                         fontSize: 10,
-                                        fontWeight:
-                                            FontWeight.w600,
+                                        fontWeight: FontWeight.w600,
                                         color: Colors.black87,
                                       ),
                                     ),
-                                    const SizedBox(width: 3),
-                                    const Icon(
+                                    SizedBox(width: 3),
+                                    Icon(
                                       Icons.copy_rounded,
                                       size: 12,
                                       color: Colors.black38,
@@ -1133,12 +1651,35 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                             ),
                         ],
                       ),
-                      if (_isPremium && _premiumExpiresAt != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          'Premium aktif sampai ${DateFormat('d MMMM yyyy', 'id').format(_premiumExpiresAt!)}',
-                          style: GoogleFonts.kanit(fontSize: 9.5, color: Colors.black45),
-                        ),
+                      if (_isPremium) ...[
+                        SizedBox(height: 8),
+                        if (_planName != null) ...[
+                          Text(
+                            'family.premium.plan_badge'.tr(
+                              namedArgs: {'plan': _planName!},
+                            ),
+                            style: GoogleFonts.kanit(
+                              fontSize: 9.5,
+                              color: Colors.black45,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                        ],
+                        if (_premiumExpiresAt != null)
+                          Text(
+                            'family.premium.active_until'.tr(
+                              namedArgs: {
+                                'date': DateFormat(
+                                  'd MMMM yyyy',
+                                  context.locale.languageCode,
+                                ).format(_premiumExpiresAt!.toLocal()),
+                              },
+                            ),
+                            style: GoogleFonts.kanit(
+                              fontSize: 9.5,
+                              color: Colors.black45,
+                            ),
+                          ),
                       ],
                     ],
                   ),
@@ -1146,15 +1687,13 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
               ),
             ),
             if (showPremiumBanner) ...[
-              const SizedBox(height: 12),
+              SizedBox(height: 12),
               _buildPremiumBanner(),
             ],
             if (showAddSection) ...[
-              const SizedBox(height: 12),
+              SizedBox(height: 12),
               Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(12),
@@ -1174,14 +1713,14 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                     children: [
                       Row(
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.add_circle_outline_rounded,
                             size: 15,
                             color: brown,
                           ),
-                          const SizedBox(width: 6),
+                          SizedBox(width: 6),
                           Text(
-                            'Tambah Fitur',
+                            'family.feature.add_title'.tr(),
                             style: GoogleFonts.kanit(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -1189,8 +1728,8 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                             ),
                           ),
                           if (_isAddingFeature) ...[
-                            const SizedBox(width: 8),
-                            const SizedBox(
+                            SizedBox(width: 8),
+                            SizedBox(
                               width: 12,
                               height: 12,
                               child: CircularProgressIndicator(
@@ -1201,15 +1740,15 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                           ],
                         ],
                       ),
-                      const SizedBox(height: 3),
+                      SizedBox(height: 3),
                       Text(
-                        'Pilih fitur yang mau diaktifkan di room ini',
+                        'room.features_hint'.tr(),
                         style: GoogleFonts.kanit(
                           fontSize: 9,
                           color: Colors.black45,
                         ),
                       ),
-                      const SizedBox(height: 10),
+                      SizedBox(height: 10),
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
@@ -1225,11 +1764,8 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                               ),
                               decoration: BoxDecoration(
                                 color: offWhite,
-                                borderRadius:
-                                    BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: Colors.grey.shade300,
-                                ),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: Colors.grey.shade300),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -1239,7 +1775,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                                     size: 13,
                                     color: feature.iconColor,
                                   ),
-                                  const SizedBox(width: 5),
+                                  SizedBox(width: 5),
                                   Text(
                                     feature.label,
                                     style: GoogleFonts.kanit(
@@ -1248,8 +1784,8 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                                       color: Colors.black87,
                                     ),
                                   ),
-                                  const SizedBox(width: 4),
-                                  const Icon(
+                                  SizedBox(width: 4),
+                                  Icon(
                                     Icons.add_rounded,
                                     size: 13,
                                     color: brown,
@@ -1265,27 +1801,20 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                 ),
               ),
             ],
-            const SizedBox(height: 16),
+            SizedBox(height: 16),
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.only(
-                        left: 3,
-                        bottom: 8,
-                      ),
+                      padding: const EdgeInsets.only(left: 3, bottom: 8),
                       child: Text(
-                        'FITUR ROOM',
+                        'family.room.features_title'.tr(),
                         style: GoogleFonts.kanit(
                           fontSize: 9,
-                          fontWeight:
-                              FontWeight.w700,
+                          fontWeight: FontWeight.w700,
                           color: Colors.black45,
                           letterSpacing: 1,
                         ),
@@ -1294,141 +1823,205 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                     Container(
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius:
-                            BorderRadius.circular(13),
+                        borderRadius: BorderRadius.circular(13),
                         boxShadow: [
                           BoxShadow(
-                            color:
-                                Colors.black.withOpacity(0.03),
+                            color: Colors.black.withOpacity(0.03),
                             blurRadius: 8,
                             offset: const Offset(0, 3),
                           ),
                         ],
                       ),
                       child: Column(
-                        children: features
-                            .asMap()
-                            .entries
-                            .map(
-                              (entry) {
-                                final index = entry.key;
-                                final feature = entry.value;
-                                final isLast =
-                                    index == features.length - 1;
-                                final canEditIcon =
-                                    _iconColumns.containsKey(feature.id);
-                                final isUploadingThis =
-                                    _uploadingFeatureId == feature.id;
+                        children: features.asMap().entries.map((entry) {
+                          final index = entry.key;
+                          final feature = entry.value;
+                          final isLast = index == features.length - 1;
+                          final canEditIcon = _iconColumns.containsKey(
+                            feature.id,
+                          );
+                          final isUploadingThis =
+                              _uploadingFeatureId == feature.id;
 
-                                return InkWell(
-                                  onTap: feature.onTap,
-                                  borderRadius:
-                                      BorderRadius.only(
-                                    topLeft: index == 0
-                                        ? const Radius.circular(13)
-                                        : Radius.zero,
-                                    topRight: index == 0
-                                        ? const Radius.circular(13)
-                                        : Radius.zero,
-                                    bottomLeft: isLast
-                                        ? const Radius.circular(13)
-                                        : Radius.zero,
-                                    bottomRight: isLast
-                                        ? const Radius.circular(13)
-                                        : Radius.zero,
-                                  ),
-                                  child: Padding(
-                                    padding:
-                                        const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 10,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Stack(
-                                          clipBehavior: Clip.none,
-                                          children: [
-                                            _buildFeatureIcon(feature),
-                                            if (canEditIcon && _isParent)
-                                              Positioned(
-                                                bottom: -4,
-                                                right: -4,
-                                                child: GestureDetector(
-                                                  onTap: isUploadingThis
-                                                      ? null
-                                                      : () =>
-                                                          _pickAndUploadFeatureIcon(
-                                                              feature.id),
-                                                  child: Container(
-                                                    padding:
-                                                        const EdgeInsets.all(3),
-                                                    decoration:
-                                                        const BoxDecoration(
-                                                      color: brown,
-                                                      shape: BoxShape.circle,
-                                                    ),
-                                                    child: isUploadingThis
-                                                        ? const SizedBox(
-                                                            width: 8,
-                                                            height: 8,
-                                                            child:
-                                                                CircularProgressIndicator(
-                                                              strokeWidth: 1.5,
-                                                              color: Colors.white,
-                                                            ),
-                                                          )
-                                                        : const Icon(
-                                                            Icons.edit_rounded,
-                                                            size: 9,
+                          return InkWell(
+                            onTap: feature.onTap,
+                            borderRadius: BorderRadius.only(
+                              topLeft: index == 0
+                                  ? const Radius.circular(13)
+                                  : Radius.zero,
+                              topRight: index == 0
+                                  ? const Radius.circular(13)
+                                  : Radius.zero,
+                              bottomLeft: isLast
+                                  ? const Radius.circular(13)
+                                  : Radius.zero,
+                              bottomRight: isLast
+                                  ? const Radius.circular(13)
+                                  : Radius.zero,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      _buildFeatureIcon(feature),
+                                      if (canEditIcon && _isParent)
+                                        Positioned(
+                                          bottom: -4,
+                                          right: -4,
+                                          child: GestureDetector(
+                                            onTap: isUploadingThis
+                                                ? null
+                                                : () =>
+                                                      _pickAndUploadFeatureIcon(
+                                                        feature.id,
+                                                      ),
+                                            child: Container(
+                                              padding: const EdgeInsets.all(3),
+                                              decoration: BoxDecoration(
+                                                color: brown,
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: isUploadingThis
+                                                  ? SizedBox(
+                                                      width: 8,
+                                                      height: 8,
+                                                      child:
+                                                          CircularProgressIndicator(
+                                                            strokeWidth: 1.5,
                                                             color: Colors.white,
                                                           ),
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Text(
-                                            feature.label,
-                                            style: GoogleFonts.kanit(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w500,
-                                              color: Colors.black87,
+                                                    )
+                                                  : Icon(
+                                                      Icons.edit_rounded,
+                                                      size: 9,
+                                                      color: Colors.white,
+                                                    ),
                                             ),
                                           ),
                                         ),
-                                        if (_isParent &&
-                                            feature.id != 'group_chat')
-                                          GestureDetector(
-                                            onTap: () =>
-                                                _removeFeature(feature.id),
-                                            child: const Padding(
-                                              padding: EdgeInsets.all(4),
-                                              child: Icon(
-                                                Icons
-                                                    .remove_circle_outline_rounded,
-                                                color: Colors.redAccent,
-                                                size: 18,
-                                              ),
-                                            ),
-                                          )
-                                        else
-                                          const Icon(
-                                            Icons.chevron_right_rounded,
-                                            color: Colors.black38,
-                                            size: 18,
-                                          ),
-                                      ],
+                                    ],
+                                  ),
+                                  SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      feature.label,
+                                      style: GoogleFonts.kanit(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                        color: Colors.black87,
+                                      ),
                                     ),
                                   ),
-                                );
-                              },
-                            )
-                            .toList(),
+                                  if (_isParent &&
+                                      !RoomFeatureCatalog.isAlwaysOn(
+                                        feature.id,
+                                      ))
+                                    GestureDetector(
+                                      onTap: () => _removeFeature(feature.id),
+                                      child: Padding(
+                                        padding: EdgeInsets.all(4),
+                                        child: Icon(
+                                          Icons.remove_circle_outline_rounded,
+                                          color: Colors.redAccent,
+                                          size: 18,
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      color: Colors.black38,
+                                      size: 18,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }).toList(),
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    SizedBox(height: 14),
+                    _buildFamilyTodoSection(),
+                    SizedBox(height: 14),
+                    InkWell(
+                      onTap: _isLeavingRoom ? null : _konfirmasiKeluarRoom,
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.red.shade50,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: Colors.red.shade100),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Colors.red.shade100,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Icon(
+                                Icons.logout_rounded,
+                                size: 18,
+                                color: Colors.red.shade700,
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'family.leave.title'.tr(),
+                                    style: GoogleFonts.kanit(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.red.shade700,
+                                    ),
+                                  ),
+                                  if (_isRoomOwner) const SizedBox(height: 2),
+                                  if (_isRoomOwner)
+                                    Text(
+                                      'family.leave.owner_hint'.tr(),
+                                      style: GoogleFonts.kanit(
+                                        fontSize: 10,
+                                        color: Colors.red.shade700,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            if (_isLeavingRoom)
+                              SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.red.shade700,
+                                ),
+                              )
+                            else
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: Colors.red.shade300,
+                                size: 20,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    SizedBox(height: 14),
                   ],
                 ),
               ),

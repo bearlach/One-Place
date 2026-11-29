@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "canvas": {
+    "width": 1024,
+    "height": 1024
+  },
+  "defaultBase": "base_01",
+  "slots": [
+    "top",
+    "bottom",
+    "outfit",
+    "shoes",
+    "glasses",
+    "hat"
+  ],
+  "bases": [
+    {
+      "id": "base_01",
+      "name": {
+        "id": "Karakter Satu",
+        "en": "Character One"
+      },
+      "image": "assets/characters/bases/base_01.png"
+    },
+    {
+      "id": "base_02",
+      "name": {
+        "id": "Karakter Dua",
+        "en": "Character Two"
+      },
+      "image": "assets/characters/bases/base_02.png"
+    }
+  ],
+  "items": [
+    {
+      "id": "top_01",
+      "slot": "top",
+      "name": {
+        "id": "Kemeja Biru",
+        "en": "Blue Shirt"
+      },
+      "image": "assets/characters/items/top_01.png",
+      "z": 20
+    },
+    {
+      "id": "top_02",
+      "slot": "top",
+      "name": {
+        "id": "Kemeja Pink",
+        "en": "Pink Shirt"
+      },
+      "image": "assets/characters/items/top_02.png",
+      "z": 20
+    },
+    {
+      "id": "bottom_01",
+      "slot": "bottom",
+      "name": {
+        "id": "Celana Biru",
+        "en": "Blue Pants"
+      },
+      "image": "assets/characters/items/bottom_01.png",
+      "z": 10
+    },
+    {
+      "id": "bottom_02",
+      "slot": "bottom",
+      "name": {
+        "id": "Celana Hijau",
+        "en": "Green Pants"
+      },
+      "image": "assets/characters/items/bottom_02.png",
+      "z": 10
+    },
+    {
+      "id": "outfit_01",
+      "slot": "outfit",
+      "name": {
+        "id": "Setelan Biru",
+        "en": "Blue Outfit"
+      },
+      "image": "assets/characters/items/outfit_01.png",
+      "z": 25
+    },
+    {
+      "id": "outfit_02",
+      "slot": "outfit",
+      "name": {
+        "id": "Setelan Pink",
+        "en": "Pink Outfit"
+      },
+      "image": "assets/characters/items/outfit_02.png",
+      "z": 25
+    },
+    {
+      "id": "shoes_01",
+      "slot": "shoes",
+      "name": {
+        "id": "Sepatu Coklat",
+        "en": "Brown Shoes"
+      },
+      "image": "assets/characters/items/shoes_01.png",
+      "z": 15
+    },
+    {
+      "id": "shoes_02",
+      "slot": "shoes",
+      "name": {
+        "id": "Sepatu Krem",
+        "en": "Cream Shoes"
+      },
+      "image": "assets/characters/items/shoes_02.png",
+      "z": 15
+    },
+    {
+      "id": "glasses_01",
+      "slot": "glasses",
+      "name": {
+        "id": "Kacamata Biru",
+        "en": "Blue Glasses"
+      },
+      "image": "assets/characters/items/glasses_01.png",
+      "z": 30
+    },
+    {
+      "id": "glasses_02",
+      "slot": "glasses",
+      "name": {
+        "id": "Kacamata Kuning",
+        "en": "Yellow Glasses"
+      },
+      "image": "assets/characters/items/glasses_02.png",
+      "z": 30
+    },
+    {
+      "id": "hat_01",
+      "slot": "hat",
+      "name": {
+        "id": "Topi Merah",
+        "en": "Red Hat"
+      },
+      "image": "assets/characters/items/hat_01.png",
+      "z": 40
+    },
+    {
+      "id": "hat_02",
+      "slot": "hat",
+      "name": {
+        "id": "Topi Biru",
+        "en": "Blue Hat"
+      },
+      "image": "assets/characters/items/hat_02.png",
+      "z": 40
+    }
+  ]
+}

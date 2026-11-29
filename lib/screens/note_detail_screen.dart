@@ -1,16 +1,17 @@
 import 'dart:typed_data';
+
+import '../services/oneplace_session.dart';
+import '../theme/app_theme.dart';
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class NoteDetailScreen extends StatefulWidget {
-  const NoteDetailScreen({
-    super.key,
-    required this.note,
-  });
+  const NoteDetailScreen({super.key, required this.roomId, required this.note});
 
+  final dynamic roomId;
   final Map<String, dynamic> note;
 
   @override
@@ -18,48 +19,50 @@ class NoteDetailScreen extends StatefulWidget {
 }
 
 class _NoteDetailScreenState extends State<NoteDetailScreen> {
-  static const Color brown = Color(0xFF694A47);
-  static const Color teal = Color(0xFF96C1C5);
-  static const Color cream = Color(0xFFFFF0D3);
-  static const Color offWhite = Color(0xFFF9F7F7);
+  static Color get brown => AppColors.brown;
+  static Color get teal => AppColors.teal;
+  static Color get cream => AppColors.cream;
+  static Color get offWhite => AppColors.offWhite;
 
   Uint8List? _selectedImageBytes;
 
   bool _isSubmitting = false;
-  String? _buktiFoto;
+  bool _isParent = false;
+  bool _roleLoading = true;
 
   @override
   void initState() {
     super.initState();
-    _buktiFoto = widget.note['bukti_foto'] as String?;
+    _loadRole();
   }
 
-  bool get _isStudy => widget.note['source'] == 'study';
-
-  // Dihitung langsung dari role user yang sedang login, bukan
-  // dari parameter luar (isChildRole) yang gampang kelupaan
-  // di-set benar oleh pemanggil widget ini.
-  bool get _isParent {
-    final user = Supabase.instance.client.auth.currentUser;
-    final role = user?.userMetadata?['role'] as String? ?? 'child';
-    return role == 'parents';
+  Future<void> _loadRole() async {
+    final parent = await OnePlaceSession.isParent(widget.roomId);
+    if (!mounted) return;
+    setState(() {
+      _isParent = parent;
+      _roleLoading = false;
+    });
   }
 
   String _formattedDate(dynamic createdAt) {
-    if (createdAt == null) return 'Tanggal tidak diketahui';
+    if (createdAt == null) return 'note.date_unknown'.tr();
     final dt = DateTime.tryParse(createdAt.toString())?.toLocal();
-    if (dt == null) return 'Tanggal tidak diketahui';
-    return DateFormat('d MMMM yyyy, HH:mm').format(dt);
+    if (dt == null) return 'note.date_unknown'.tr();
+    return DateFormat(
+      'd MMMM yyyy, HH:mm',
+      context.locale.languageCode,
+    ).format(dt);
   }
 
   String _statusLabel(String? status) {
     switch (status) {
       case 'menunggu_verifikasi':
-        return 'Menunggu Verifikasi';
+        return 'todo.status_waiting_verification'.tr();
       case 'selesai':
-        return 'Selesai';
+        return 'todo.status_done'.tr();
       default:
-        return 'Belum Dikerjakan';
+        return 'todo.status_not_done'.tr();
     }
   }
 
@@ -89,21 +92,30 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Pilih Sumber Foto',
-              style: GoogleFonts.kanit(fontSize: 14, fontWeight: FontWeight.w700),
+              'gallery_choose_source'.tr(),
+              style: GoogleFonts.kanit(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             const SizedBox(height: 16),
             ListTile(
-              leading: const Icon(Icons.camera_alt_rounded, color: brown),
-              title: Text('Kamera', style: GoogleFonts.kanit(fontSize: 13)),
+              leading: Icon(Icons.camera_alt_rounded, color: brown),
+              title: Text(
+                'note.camera'.tr(),
+                style: GoogleFonts.kanit(fontSize: 13),
+              ),
               onTap: () {
                 Navigator.pop(context);
                 _pickImage(ImageSource.camera);
               },
             ),
             ListTile(
-              leading: const Icon(Icons.photo_library_rounded, color: brown),
-              title: Text('Galeri', style: GoogleFonts.kanit(fontSize: 13)),
+              leading: Icon(Icons.photo_library_rounded, color: brown),
+              title: Text(
+                'gallery'.tr(),
+                style: GoogleFonts.kanit(fontSize: 13),
+              ),
               onTap: () {
                 Navigator.pop(context);
                 _pickImage(ImageSource.gallery);
@@ -116,12 +128,36 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
   }
 
   Future<void> _submitProof() async {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('room.login_required'.tr())));
+      return;
+    }
+    if (_isParent) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('todo.only_assigned_child'.tr())));
+      return;
+    }
+    if (widget.note['id_child']?.toString() != user.id) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('todo.not_assigned_to_you'.tr())));
+      return;
+    }
 
     final bytes = _selectedImageBytes;
 
     if (bytes == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Pilih foto dulu sebelum kirim', style: GoogleFonts.kanit(fontSize: 11))),
+        SnackBar(
+          content: Text(
+            'note.select_photo_first'.tr(),
+            style: GoogleFonts.kanit(fontSize: 11),
+          ),
+        ),
       );
       return;
     }
@@ -129,36 +165,27 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
     try {
       setState(() => _isSubmitting = true);
 
-      final fileName =
-          'chore_${widget.note['id']}_${DateTime.now().millisecondsSinceEpoch}.jpg';
-
       final supabase = Supabase.instance.client;
+      final fileName =
+          'chores/${widget.roomId}/${user.id}/chore_${widget.note['id']}_${DateTime.now().millisecondsSinceEpoch}.jpg';
 
-      await supabase.storage
-          .from('chore-proof')
-          .uploadBinary(fileName, bytes);
+      await supabase.storage.from('chore-proof').uploadBinary(fileName, bytes);
 
-      final url = supabase.storage
-          .from('chore-proof')
-          .getPublicUrl(fileName);
+      final url = supabase.storage.from('chore-proof').getPublicUrl(fileName);
 
       await supabase
-          .from('chores')
-          .update({
-            'status': 'selesai',
-            'bukti_foto': url,
-          })
+          .from('todos')
+          .update({'status': 'menunggu_verifikasi', 'bukti_foto': url})
           .eq('id_tugas', widget.note['id']);
 
       if (mounted) {
         Navigator.pop(context, true);
       }
     } catch (e) {
+      debugPrint('Gagal kirim bukti: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Gagal kirim bukti: $e'),
-          ),
+          SnackBar(content: Text('todo.proof_upload_failed'.tr())),
         );
       }
     } finally {
@@ -170,24 +197,31 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
 
   Widget _buildFeatureIcon() {
     final iconUrl = widget.note['icon_url'] as String?;
-    final fallbackIcon = _isStudy ? Icons.menu_book_rounded : Icons.checklist_rounded;
-    final fallbackColor = _isStudy ? brown : teal;
 
     if (iconUrl != null) {
       return Image.network(
         iconUrl,
         fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) => Icon(fallbackIcon, color: fallbackColor, size: 16),
+        errorBuilder: (context, error, stackTrace) =>
+            Icon(Icons.checklist_rounded, color: teal, size: 16),
       );
     }
 
-    return Icon(fallbackIcon, color: fallbackColor, size: 16);
+    return Icon(Icons.checklist_rounded, color: teal, size: 16);
   }
 
   @override
   Widget build(BuildContext context) {
-    final title = widget.note['title'] as String? ?? 'Tanpa Judul';
-    final subtitle = widget.note['subtitle'] as String? ?? 'Tidak ada deskripsi.';
+    if (_roleLoading) {
+      return Scaffold(
+        backgroundColor: offWhite,
+        body: Center(child: CircularProgressIndicator(color: brown)),
+      );
+    }
+
+    final title = widget.note['title'] as String? ?? 'home.untitled'.tr();
+    final subtitle =
+        widget.note['subtitle'] as String? ?? 'note.no_description'.tr();
     final createdAt = _formattedDate(widget.note['created_at']);
     final buktiFotoUrl = widget.note['bukti_foto'] as String?;
 
@@ -202,7 +236,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
             Container(
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(12, 14, 12, 20),
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 color: cream,
                 borderRadius: BorderRadius.only(
                   bottomLeft: Radius.circular(24),
@@ -221,17 +255,24 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                         child: Container(
                           width: 30,
                           height: 30,
-                          decoration: const BoxDecoration(color: brown, shape: BoxShape.circle),
-                          child: const Icon(Icons.chevron_left_rounded, size: 18, color: Colors.white),
+                          decoration: BoxDecoration(
+                            color: brown,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.chevron_left_rounded,
+                            size: 18,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
                     Text(
-                      _isStudy ? 'Detail Study' : 'Detail Chores',
+                      'note.detail_title'.tr(),
                       textAlign: TextAlign.center,
                       style: GoogleFonts.kanit(
-                        fontSize: 14, 
-                        fontWeight: FontWeight.w700, 
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
                         color: Colors.black87,
                       ),
                     ),
@@ -240,8 +281,15 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                       child: Container(
                         width: 30,
                         height: 30,
-                        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                        child: const Icon(Icons.notifications_none_rounded, size: 16, color: brown),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.notifications_none_rounded,
+                          size: 16,
+                          color: brown,
+                        ),
                       ),
                     ),
                   ],
@@ -266,10 +314,10 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                           width: 36,
                           height: 36,
                           decoration: BoxDecoration(
-                            color: _isStudy ? cream : teal.withOpacity(0.2),
+                            color: teal.withOpacity(0.2),
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
-                              color: _isStudy ? brown.withOpacity(0.2) : teal.withOpacity(0.3),
+                              color: teal.withOpacity(0.3),
                               width: 1,
                             ),
                           ),
@@ -282,8 +330,8 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                           child: Text(
                             title,
                             style: GoogleFonts.kanit(
-                              fontSize: 16, 
-                              fontWeight: FontWeight.w700, 
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
                               color: Colors.black87,
                               height: 1.2,
                             ),
@@ -297,77 +345,47 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                     // 2. MAIN CARD
                     Container(
                       width: double.infinity,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
                       decoration: BoxDecoration(
-                        color: _isStudy ? brown : teal,
+                        color: teal,
                         borderRadius: BorderRadius.circular(14),
                         boxShadow: [
                           BoxShadow(
-                            color: (_isStudy ? brown : teal).withOpacity(0.25),
+                            color: teal.withOpacity(0.25),
                             blurRadius: 8,
                             offset: const Offset(0, 4),
                           ),
                         ],
                       ),
-                      child: _isStudy
-                          ? Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(Icons.star_rounded, color: Colors.yellow.shade300, size: 16),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      'Nilai Diperoleh',
-                                      style: GoogleFonts.kanit(fontSize: 11, color: Colors.white70, fontWeight: FontWeight.w500),
-                                    ),
-                                  ],
+                      child: Row(
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'note.task_status'.tr(),
+                                style: GoogleFonts.kanit(
+                                  fontSize: 11,
+                                  color: Colors.white70,
+                                  fontWeight: FontWeight.w500,
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  (widget.note['nilai']?.toString() ?? '-'),
-                                  style: GoogleFonts.kanit(fontSize: 26, fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: 0.5),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _statusLabel(widget.note['status'] as String?),
+                                style: GoogleFonts.kanit(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
                                 ),
-                              ],
-                            )
-                          : Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Status Tugas',
-                                      style: GoogleFonts.kanit(fontSize: 11, color: Colors.white70, fontWeight: FontWeight.w500),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      _statusLabel(widget.note['status'] as String?),
-                                      style: GoogleFonts.kanit(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white),
-                                    ),
-                                  ],
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withOpacity(0.2),
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: Colors.white.withOpacity(0.3)),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.diamond_rounded, color: Colors.white, size: 14),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        '${widget.note['points'] ?? 0} Pts',
-                                        style: GoogleFonts.kanit(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
 
                     const SizedBox(height: 14),
@@ -392,36 +410,60 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                         children: [
                           Row(
                             children: [
-                              const Icon(Icons.description_rounded, size: 15, color: Colors.black54),
+                              Icon(
+                                Icons.description_rounded,
+                                size: 15,
+                                color: Colors.black54,
+                              ),
                               const SizedBox(width: 6),
                               Text(
-                                'Deskripsi',
-                                style: GoogleFonts.kanit(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.black87),
+                                'note.description'.tr(),
+                                style: GoogleFonts.kanit(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.black87,
+                                ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 6),
                           Text(
                             subtitle,
-                            style: GoogleFonts.kanit(fontSize: 12, color: Colors.black54, height: 1.4),
+                            style: GoogleFonts.kanit(
+                              fontSize: 12,
+                              color: Colors.black54,
+                              height: 1.4,
+                            ),
                           ),
                           const SizedBox(height: 12),
-                          const Divider(height: 1, color: Color(0xFFF0F0F0)),
+                          Divider(height: 1, color: AppColors.divider),
                           const SizedBox(height: 12),
                           Row(
                             children: [
-                              const Icon(Icons.access_time_rounded, size: 15, color: Colors.black54),
+                              Icon(
+                                Icons.access_time_rounded,
+                                size: 15,
+                                color: Colors.black54,
+                              ),
                               const SizedBox(width: 6),
                               Text(
-                                'Dibuat pada',
-                                style: GoogleFonts.kanit(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.black87),
+                                'note.created_on'.tr(),
+                                style: GoogleFonts.kanit(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.black87,
+                                ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 4),
                           Text(
                             createdAt,
-                            style: GoogleFonts.kanit(fontSize: 12, color: Colors.black54, fontWeight: FontWeight.w500),
+                            style: GoogleFonts.kanit(
+                              fontSize: 12,
+                              color: Colors.black54,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ],
                       ),
@@ -433,8 +475,12 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                     // 4. SECTION BUKTI FOTO
                     // =========================================
                     Text(
-                      'Bukti Foto',
-                      style: GoogleFonts.kanit(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.black87),
+                      'note.proof_photo'.tr(),
+                      style: GoogleFonts.kanit(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.black87,
+                      ),
                     ),
                     const SizedBox(height: 6),
 
@@ -465,8 +511,18 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                           const SizedBox(height: 8),
                           TextButton.icon(
                             onPressed: _showImagePickerModal,
-                            icon: const Icon(Icons.refresh_rounded, size: 16, color: brown),
-                            label: Text('Ganti Foto', style: GoogleFonts.kanit(fontSize: 12, color: brown)),
+                            icon: Icon(
+                              Icons.refresh_rounded,
+                              size: 16,
+                              color: brown,
+                            ),
+                            label: Text(
+                              'note.change_photo'.tr(),
+                              style: GoogleFonts.kanit(
+                                fontSize: 12,
+                                color: brown,
+                              ),
+                            ),
                           ),
                         ],
                       )
@@ -481,16 +537,26 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.grey.shade300, style: BorderStyle.solid),
+                            border: Border.all(
+                              color: Colors.grey.shade300,
+                              style: BorderStyle.solid,
+                            ),
                           ),
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              const Icon(Icons.add_a_photo_rounded, size: 28, color: Colors.grey),
+                              Icon(
+                                Icons.add_a_photo_rounded,
+                                size: 28,
+                                color: Colors.grey,
+                              ),
                               const SizedBox(height: 6),
                               Text(
-                                'Ketuk untuk pilih / ambil bukti foto',
-                                style: GoogleFonts.kanit(fontSize: 11, color: Colors.grey),
+                                'note.tap_to_choose_proof'.tr(),
+                                style: GoogleFonts.kanit(
+                                  fontSize: 11,
+                                  color: Colors.grey,
+                                ),
                               ),
                             ],
                           ),
@@ -508,8 +574,11 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                         ),
                         child: Center(
                           child: Text(
-                            'Anak belum mengirim bukti foto',
-                            style: GoogleFonts.kanit(fontSize: 11, color: Colors.grey.shade600),
+                            'note.no_proof_from_child'.tr(),
+                            style: GoogleFonts.kanit(
+                              fontSize: 11,
+                              color: Colors.grey.shade600,
+                            ),
                           ),
                         ),
                       ),
@@ -517,7 +586,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                     // Tombol Kirim Foto -> HANYA untuk anak (role dihitung
                     // langsung dari _isParent), orang tua tidak pernah
                     // melihat tombol ini sama sekali.
-                    if (!_isStudy && !_isParent && widget.note['status'] != 'selesai') ...[
+                    if (!_isParent && widget.note['status'] != 'selesai') ...[
                       const SizedBox(height: 20),
                       SizedBox(
                         width: double.infinity,
@@ -537,7 +606,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                                   ),
                                 )
                               : Text(
-                                  'Kirim Bukti Foto',
+                                  'note.submit_proof_photo'.tr(),
                                   style: GoogleFonts.kanit(
                                     color: Colors.white,
                                     fontWeight: FontWeight.w600,

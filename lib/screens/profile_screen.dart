@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
+
+import '../services/push_notification_service.dart';
+import '../theme/app_theme.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'sign_in_screen.dart';
 import 'welcome_screen.dart';
 import 'edit_profile_screen.dart';
+import 'settings_screen.dart';
+import 'premium_page.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -14,9 +19,12 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  static const Color brown = Color(0xFF694A47);
-  static const Color cream = Color(0xFFFFF0D3);
-  static const Color offWhite = Color(0xFFF9F7F7);
+  static Color get brown => AppColors.brown;
+  static Color get cream => AppColors.cream;
+  static Color get offWhite => AppColors.offWhite;
+
+  String _roleKey(String rawRole) =>
+      rawRole == 'child' ? 'profile.role_child' : 'profile.role_parent';
 
   Future<void> _goToEditProfile() async {
     final result = await Navigator.push(
@@ -40,13 +48,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     if (isLoggedIn) {
       final metadata = user.userMetadata;
-      name = metadata?['name'] as String? ?? 'User';
+      name = metadata?['name'] as String? ?? 'profile.default_name'.tr();
       final rawRole = metadata?['role'] as String? ?? 'child';
-      role = rawRole == 'child' ? 'Child' : 'Parent';
+      role = _roleKey(rawRole);
       photoUrl = metadata?['photo_url'] as String?;
     }
-
-    final isIndonesian = context.locale.languageCode == 'id';
 
     return Scaffold(
       backgroundColor: offWhite,
@@ -57,7 +63,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.only(bottom: 40),
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   color: cream,
                   borderRadius: BorderRadius.only(
                     bottomLeft: Radius.circular(32),
@@ -86,8 +92,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         child: photoUrl != null
                             ? Image.network(photoUrl, fit: BoxFit.cover)
                             : Container(
-                                color: const Color(0xFFF0E4DC),
-                                child: Icon(Icons.person_rounded, size: 40, color: brown),
+                                color: AppColors.header,
+                                child: Icon(
+                                  Icons.person_rounded,
+                                  size: 40,
+                                  color: brown,
+                                ),
                               ),
                       ),
                     ),
@@ -103,7 +113,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   child: Text(
                     'youre_not_signed_in'.tr(),
                     textAlign: TextAlign.center,
-                    style: GoogleFonts.kanit(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.black87),
+                    style: GoogleFonts.kanit(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.black87,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -112,7 +126,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   child: Text(
                     'sign_in_to_manage'.tr(),
                     textAlign: TextAlign.center,
-                    style: GoogleFonts.kanit(fontSize: 13, color: Colors.black54),
+                    style: GoogleFonts.kanit(
+                      fontSize: 13,
+                      color: Colors.black54,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 24),
@@ -126,39 +143,63 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: brown,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 32,
+                      vertical: 14,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
                     elevation: 0,
                   ),
                   child: Text(
                     'sign_in'.tr(),
-                    style: GoogleFonts.kanit(fontSize: 14, fontWeight: FontWeight.w600),
+                    style: GoogleFonts.kanit(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ] else ...[
                 Text(
                   name,
-                  style: GoogleFonts.kanit(fontSize: 20, fontWeight: FontWeight.w700, color: Colors.black87),
+                  style: GoogleFonts.kanit(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.black87,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '$role  •  ${'family_member'.tr()}',
-                  style: GoogleFonts.kanit(fontSize: 13, color: Colors.black54, fontWeight: FontWeight.w500),
+                  '${role.tr()}  •  ${'family_member'.tr()}',
+                  style: GoogleFonts.kanit(
+                    fontSize: 13,
+                    color: Colors.black54,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
                 const SizedBox(height: 16),
 
                 OutlinedButton.icon(
                   onPressed: _goToEditProfile,
-                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  icon: Icon(Icons.edit_outlined, size: 18),
                   label: Text(
                     'edit_profile'.tr(),
-                    style: GoogleFonts.kanit(fontSize: 13, fontWeight: FontWeight.w600),
+                    style: GoogleFonts.kanit(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: brown,
-                    side: const BorderSide(color: brown, width: 1.5),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                    side: BorderSide(color: brown, width: 1.5),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 12,
+                    ),
                   ),
                 ),
 
@@ -166,65 +207,73 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                 _buildSectionTitle('account'.tr()),
                 _buildMenuCard([
-                  _buildMenuItem(Icons.person_outline_rounded, 'personal_information'.tr()),
-                  const Divider(height: 1, color: Color(0xFFF0F0F0), indent: 56),
-                  _buildMenuItem(Icons.notifications_none_rounded, 'notification'.tr()),
+                  _buildMenuItem(
+                    Icons.person_outline_rounded,
+                    'personal_information'.tr(),
+                  ),
+                  Divider(height: 1, color: AppColors.divider, indent: 56),
+                  _buildMenuItem(
+                    Icons.notifications_none_rounded,
+                    'notification'.tr(),
+                  ),
                 ]),
 
                 const SizedBox(height: 16),
 
                 _buildSectionTitle('app'.tr()),
                 _buildMenuCard([
-                  _buildMenuItem(Icons.home_outlined, 'my_room'.tr()),
-                  const Divider(height: 1, color: Color(0xFFF0F0F0), indent: 56),
-                  _buildMenuItem(Icons.settings_outlined, 'settings'.tr()),
-                  const Divider(height: 1, color: Color(0xFFF0F0F0), indent: 56),
-                  _buildMenuItem(Icons.help_outline_rounded, 'help_support'.tr()),
-                  const Divider(height: 1, color: Color(0xFFF0F0F0), indent: 56),
-                  InkWell(
+                  _buildMenuItem(
+                    Icons.workspace_premium_rounded,
+                    'profile.upgrade_premium'.tr(),
                     onTap: () {
-                      final newLocale = isIndonesian ? const Locale('en') : const Locale('id');
-                      context.setLocale(newLocale);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const PremiumPage()),
+                      );
                     },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(color: cream, borderRadius: BorderRadius.circular(8)),
-                            child: const Icon(Icons.language_rounded, size: 18, color: brown),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Text(
-                              'language'.tr(),
-                              style: GoogleFonts.kanit(fontSize: 13, fontWeight: FontWeight.w500, color: Colors.black87),
-                            ),
-                          ),
-                          Text(
-                            isIndonesian ? 'Indonesia' : 'English',
-                            style: GoogleFonts.kanit(fontSize: 12, color: Colors.black45),
-                          ),
-                          const SizedBox(width: 4),
-                          const Icon(Icons.chevron_right_rounded, color: Colors.black38, size: 20),
-                        ],
-                      ),
-                    ),
                   ),
+                  Divider(height: 1, color: AppColors.divider, indent: 56),
+                  _buildMenuItem(Icons.home_outlined, 'my_room'.tr()),
+                  Divider(height: 1, color: AppColors.divider, indent: 56),
+                  _buildMenuItem(
+                    Icons.settings_outlined,
+                    'settings'.tr(),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const SettingsScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                  Divider(height: 1, color: AppColors.divider, indent: 56),
+                  _buildMenuItem(
+                    Icons.help_outline_rounded,
+                    'help_support'.tr(),
+                  ),
+                  Divider(height: 1, color: AppColors.divider, indent: 56),
+                  _buildLanguageSelector(),
                 ]),
 
                 const SizedBox(height: 24),
 
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 10,
+                  ),
                   child: GestureDetector(
                     onTap: () async {
+                      await PushNotificationService.instance
+                          .unregisterBeforeSignOut();
                       await Supabase.instance.client.auth.signOut();
                       if (context.mounted) {
                         Navigator.pushAndRemoveUntil(
                           context,
-                          MaterialPageRoute(builder: (_) => const WelcomeScreen()),
+                          MaterialPageRoute(
+                            builder: (_) => const WelcomeScreen(),
+                          ),
                           (route) => false,
                         );
                       }
@@ -240,11 +289,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.logout_rounded, size: 18, color: Colors.red.shade700),
+                          Icon(
+                            Icons.logout_rounded,
+                            size: 18,
+                            color: Colors.red.shade700,
+                          ),
                           const SizedBox(width: 8),
                           Text(
                             'log_out'.tr(),
-                            style: GoogleFonts.kanit(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.red.shade700),
+                            style: GoogleFonts.kanit(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.red.shade700,
+                            ),
                           ),
                         ],
                       ),
@@ -265,7 +322,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
       child: Text(
         title.toUpperCase(),
-        style: GoogleFonts.kanit(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.black45, letterSpacing: 1.2),
+        style: GoogleFonts.kanit(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: Colors.black45,
+          letterSpacing: 1.2,
+        ),
       ),
     );
   }
@@ -288,11 +350,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildMenuItem(IconData icon, String label) {
+  Widget _buildMenuItem(IconData icon, String label, {VoidCallback? onTap}) {
     return InkWell(
-      onTap: () {
-        // TODO: navigasi sesuai menu
-      },
+      onTap: onTap,
       borderRadius: BorderRadius.circular(16),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -300,18 +360,111 @@ class _ProfileScreenState extends State<ProfileScreen> {
           children: [
             Container(
               padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: cream, borderRadius: BorderRadius.circular(8)),
+              decoration: BoxDecoration(
+                color: cream,
+                borderRadius: BorderRadius.circular(8),
+              ),
               child: Icon(icon, size: 18, color: brown),
             ),
             const SizedBox(width: 14),
             Expanded(
               child: Text(
                 label,
-                style: GoogleFonts.kanit(fontSize: 13, fontWeight: FontWeight.w500, color: Colors.black87),
+                style: GoogleFonts.kanit(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.black87,
+                ),
               ),
             ),
-            const Icon(Icons.chevron_right_rounded, color: Colors.black38, size: 20),
+            Icon(Icons.chevron_right_rounded, color: Colors.black38, size: 20),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLanguageSelector() {
+    final isIndonesian = context.locale.languageCode == 'id';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.cream,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  Icons.language_rounded,
+                  size: 18,
+                  color: AppColors.brown,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  'language'.tr(),
+                  style: GoogleFonts.kanit(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.black87,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          child: Row(
+            children: [
+              Expanded(
+                child: _languageOption('Indonesia', isIndonesian, () async {
+                  await context.setLocale(const Locale('id'));
+                  await PushNotificationService.instance.onLocaleChanged('id');
+                }),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _languageOption('English', !isIndonesian, () async {
+                  await context.setLocale(const Locale('en'));
+                  await PushNotificationService.instance.onLocaleChanged('en');
+                }),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _languageOption(String label, bool selected, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.brown : AppColors.cream,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? AppColors.brown : AppColors.divider,
+          ),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            style: GoogleFonts.kanit(
+              fontSize: 12,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              color: selected ? Colors.white : Colors.black54,
+            ),
+          ),
         ),
       ),
     );

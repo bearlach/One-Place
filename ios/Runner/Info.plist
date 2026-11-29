@@ -22,6 +22,12 @@
 		<string>$(FLUTTER_BUILD_NAME)</string>
 		<key>CFBundleSignature</key>
 		<string>????</string>
+		<key>NSMicrophoneUsageDescription</key>
+		<string>OnePlace needs the microphone to record voice notes in family chat.</string>
+		<key>NSPhotoLibraryUsageDescription</key>
+		<string>OnePlace needs photo library access to send photos and videos in family chat.</string>
+		<key>NSCameraUsageDescription</key>
+		<string>OnePlace needs the camera to send photos and videos in family chat.</string>
 		<key>CFBundleVersion</key>
 		<string>$(FLUTTER_BUILD_NUMBER)</string>
 		<key>LSRequiresIPhoneOS</key>

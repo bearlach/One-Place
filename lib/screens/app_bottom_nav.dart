@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_theme.dart';
+
 class AppBottomNav extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
@@ -10,8 +12,8 @@ class AppBottomNav extends StatelessWidget {
     required this.onTap,
   });
 
-  static const Color primaryBlue = Color(0xFFFFF0D3);
-  static const Color yellow = Color(0xFF694A47);
+  static Color get primaryBlue => AppColors.cream;
+  static Color get yellow => AppColors.brown;
 
   static const List<IconData> _icons = [
     Icons.home_outlined,
@@ -37,7 +39,7 @@ class AppBottomNav extends StatelessWidget {
               height: 40,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: isSelected ? const Color(0xFF694A47).withOpacity(0.15) : Colors.transparent,
+                color: isSelected ? AppColors.brown.withOpacity(0.15) : Colors.transparent,
                 shape: BoxShape.circle,
               ),
               child: Icon(

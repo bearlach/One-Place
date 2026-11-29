@@ -1,11 +1,19 @@
 import 'dart:async';
 
+import '../theme/app_theme.dart';
+
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../services/character_catalog.dart';
+import '../services/oneplace_session.dart';
+import '../services/premium_gate.dart';
+import '../widgets/character_avatar.dart';
 
 class LocationScreen extends StatefulWidget {
   const LocationScreen({super.key, required this.roomId});
@@ -17,19 +25,21 @@ class LocationScreen extends StatefulWidget {
 }
 
 class _LocationScreenState extends State<LocationScreen> {
-  static const Color brown = Color(0xFF694A47);
-  static const Color cream = Color(0xFFFFF0D3);
-  static const Color offWhite = Color(0xFFF9F7F7);
+  static Color get brown => AppColors.brown;
+  static Color get cream => AppColors.cream;
+  static Color get offWhite => AppColors.offWhite;
 
   bool _isLoading = true;
+  bool _isLocked = false;
+  bool _isParent = false;
   String? _errorMessage;
 
   final MapController _mapController = MapController();
   Position? _myPosition;
   String? _myUserId;
-  String? _myTable; // 'parents' atau 'child'
 
   List<Map<String, dynamic>> _familyMembers = [];
+  CharacterCatalog? _characterCatalog;
   Map<String, dynamic>? _selectedMember;
   int _selectedIndex = 0;
   final PageController _pageController = PageController(viewportFraction: 1);
@@ -45,8 +55,7 @@ class _LocationScreenState extends State<LocationScreen> {
     // Refresh posisi sendiri + posisi keluarga tiap 20 detik biar
     // kelihatan "live" selama halaman ini kebuka.
     _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-      _updateMyLocation();
-      _loadFamilyMembers();
+      _checkPremium();
     });
   }
 
@@ -57,20 +66,54 @@ class _LocationScreenState extends State<LocationScreen> {
     super.dispose();
   }
 
+  Future<void> _checkPremium() async {
+    final premium = await OnePlaceSession.isRoomPremium(widget.roomId);
+    if (!mounted) return;
+    if (!premium) {
+      if (!_isLocked) {
+        _refreshTimer?.cancel();
+        setState(() => _isLocked = true);
+      }
+      return;
+    }
+    if (_isLocked) {
+      setState(() => _isLocked = false);
+      _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+        _checkPremium();
+      });
+      await _updateMyLocation();
+      await _loadFamilyMembers();
+      return;
+    }
+    await _updateMyLocation();
+    await _loadFamilyMembers();
+  }
+
   Future<void> _init() async {
     final supabase = Supabase.instance.client;
     final user = supabase.auth.currentUser;
     if (user == null) return;
 
     _myUserId = user.id;
-    final role = user.userMetadata?['role'] as String? ?? 'child';
-    _myTable = role == 'child' ? 'child' : 'parents';
+    final isParent = await OnePlaceSession.isParent(widget.roomId, user.id);
+    final premium = await OnePlaceSession.isRoomPremium(widget.roomId);
+    if (!mounted) return;
+    if (!premium) {
+      _isParent = isParent;
+      _refreshTimer?.cancel();
+      setState(() {
+        _isLocked = true;
+        _isLoading = false;
+      });
+      return;
+    }
+    _isParent = isParent;
 
     final hasPermission = await _ensureLocationPermission();
     if (!hasPermission) {
       if (mounted) {
         setState(() {
-          _errorMessage = 'Izin lokasi ditolak. Nyalain izin lokasi di browser/HP kamu.';
+          _errorMessage = 'location.permission_denied'.tr();
           _isLoading = false;
         });
       }
@@ -98,6 +141,7 @@ class _LocationScreenState extends State<LocationScreen> {
   }
 
   Future<void> _updateMyLocation() async {
+    if (_isLocked) return;
     try {
       final position = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.high,
@@ -105,22 +149,18 @@ class _LocationScreenState extends State<LocationScreen> {
 
       if (mounted) setState(() => _myPosition = position);
 
-      await Supabase.instance.client.from(_myTable!).update({
-        'latitude': position.latitude,
-        'longitude': position.longitude,
-        'location_update_at': DateTime.now().toIso8601String(),
-      }).eq('id_user', _myUserId!);
-
       final now = DateTime.now();
-      final moved = _lastSavedPosition == null ||
+      final moved =
+          _lastSavedPosition == null ||
           Geolocator.distanceBetween(
                 _lastSavedPosition!.latitude,
                 _lastSavedPosition!.longitude,
                 position.latitude,
                 position.longitude,
-              ) > 30;
-      final oldEnough = _lastSavedAt == null ||
-          now.difference(_lastSavedAt!).inMinutes >= 5;
+              ) >
+              30;
+      final oldEnough =
+          _lastSavedAt == null || now.difference(_lastSavedAt!).inMinutes >= 5;
 
       if (moved || oldEnough) {
         await Supabase.instance.client.from('location').insert({
@@ -143,12 +183,12 @@ class _LocationScreenState extends State<LocationScreen> {
 
       final parents = await supabase
           .from('parents')
-          .select('id_user, nama, latitude, longitude, location_update_at, photo_url')
+          .select('id_user, nama, photo_url')
           .eq('id_room', widget.roomId);
 
       final children = await supabase
           .from('child')
-          .select('id_user, nama, latitude, longitude, location_update_at, photo_url')
+          .select('id_user, nama, photo_url')
           .eq('id_room', widget.roomId);
 
       final allMembers = [
@@ -170,16 +210,42 @@ class _LocationScreenState extends State<LocationScreen> {
         }
       }
 
+      var locationQuery = supabase
+          .from('location')
+          .select('id_user, latitude, longitude, created_at')
+          .eq('id_room', widget.roomId);
+      if (userIds.isNotEmpty) {
+        locationQuery = locationQuery.inFilter('id_user', userIds);
+      }
+      final locationRows = await locationQuery.order(
+        'created_at',
+        ascending: false,
+      );
+
+      final latestLocationByUserId = <String, Map<String, dynamic>>{};
+      for (final row in List<Map<String, dynamic>>.from(locationRows)) {
+        final id = row['id_user']?.toString();
+        if (id == null || latestLocationByUserId.containsKey(id)) continue;
+        latestLocationByUserId[id] = row;
+      }
+
       // Gabungkan pakaian ke tiap member, biar gampang dipakai pas render.
       for (final member in allMembers) {
+        final id = member['id_user']?.toString();
+        final location = id == null ? null : latestLocationByUserId[id];
         member['pakaian'] = pakaianByUserId[member['id_user']];
+        member['latitude'] = location?['latitude'];
+        member['longitude'] = location?['longitude'];
+        member['location_update_at'] = location?['created_at'];
       }
 
       if (mounted) {
         setState(() {
           _familyMembers = allMembers;
           if (_selectedMember == null && allMembers.isNotEmpty) {
-            final initialIndex = allMembers.indexWhere((m) => m['id_user'] != _myUserId);
+            final initialIndex = allMembers.indexWhere(
+              (m) => m['id_user'] != _myUserId,
+            );
             _selectedIndex = initialIndex != -1 ? initialIndex : 0;
             _selectedMember = allMembers[_selectedIndex];
           } else if (_selectedMember != null) {
@@ -205,7 +271,7 @@ class _LocationScreenState extends State<LocationScreen> {
       debugPrint('Gagal load family members: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal load lokasi keluarga: $e')),
+          SnackBar(content: Text('location.family_load_failed'.tr())),
         );
       }
     }
@@ -243,18 +309,25 @@ class _LocationScreenState extends State<LocationScreen> {
 
   String _formatDistance(double? meters) {
     if (meters == null) return '-';
-    if (meters < 1000) return '${meters.round()}m Away';
-    return '${(meters / 1000).toStringAsFixed(1)}km Away';
+    if (meters < 1000) {
+      return 'location.distance_meters'.tr(
+        namedArgs: {'count': '${meters.round()}'},
+      );
+    }
+    return 'location.distance_kilometers'.tr(
+      namedArgs: {'count': (meters / 1000).toStringAsFixed(1)},
+    );
   }
 
-  String _formatUpdatedAt(String? isoString) {
-    if (isoString == null) return '-';
-    final dt = DateTime.tryParse(isoString);
+  String _formatUpdatedAt(dynamic value) {
+    if (value == null) return '-';
+    final dt = value is DateTime ? value : DateTime.tryParse(value.toString());
     if (dt == null) return '-';
+    final locale = context.locale.languageCode;
     final local = dt.toLocal();
-    final hour = local.hour.toString().padLeft(2, '0');
-    final minute = local.minute.toString().padLeft(2, '0');
-    return '$hour:$minute';
+    return locale == 'id'
+        ? DateFormat.Hm(locale).format(local)
+        : DateFormat.jm(locale).format(local);
   }
 
   void _selectMemberAt(int index) {
@@ -273,7 +346,10 @@ class _LocationScreenState extends State<LocationScreen> {
     final lat = _familyMembers[index]['latitude'] as num?;
     final lng = _familyMembers[index]['longitude'] as num?;
     if (lat != null && lng != null) {
-      _mapController.move(LatLng(lat.toDouble(), lng.toDouble()), _mapController.camera.zoom);
+      _mapController.move(
+        LatLng(lat.toDouble(), lng.toDouble()),
+        _mapController.camera.zoom,
+      );
     }
   }
 
@@ -330,32 +406,50 @@ class _LocationScreenState extends State<LocationScreen> {
                         ? Image.network(
                             avatarUrl,
                             fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) => Container(
-                              color: isMe ? Colors.blueAccent : brown,
-                              alignment: Alignment.center,
-                              child: const Icon(Icons.person_rounded, size: 16, color: Colors.white),
-                            ),
+                            errorBuilder: (context, error, stackTrace) =>
+                                Container(
+                                  color: isMe ? Colors.blueAccent : brown,
+                                  alignment: Alignment.center,
+                                  child: Icon(
+                                    Icons.person_rounded,
+                                    size: 16,
+                                    color: Colors.white,
+                                  ),
+                                ),
                           )
                         : Container(
                             color: isMe ? Colors.blueAccent : brown,
                             alignment: Alignment.center,
-                            child: const Icon(Icons.person_rounded, size: 16, color: Colors.white),
+                            child: Icon(
+                              Icons.person_rounded,
+                              size: 16,
+                              color: Colors.white,
+                            ),
                           ),
                   ),
                 ),
                 Container(
                   margin: const EdgeInsets.only(top: 2),
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 1,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(6),
                     boxShadow: [
-                      BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 3),
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.1),
+                        blurRadius: 3,
+                      ),
                     ],
                   ),
                   child: Text(
                     name,
-                    style: GoogleFonts.kanit(fontSize: 9, fontWeight: FontWeight.w600),
+                    style: GoogleFonts.kanit(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -370,6 +464,106 @@ class _LocationScreenState extends State<LocationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_isLocked) {
+      return Scaffold(
+        backgroundColor: offWhite,
+        appBar: AppBar(
+          backgroundColor: cream,
+          elevation: 0,
+          leading: IconButton(
+            icon: Icon(
+              Icons.arrow_back_ios_new_rounded,
+              color: brown,
+              size: 18,
+            ),
+            onPressed: () => Navigator.pop(context),
+          ),
+          title: Text(
+            'Location',
+            style: GoogleFonts.kanit(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: brown,
+            ),
+          ),
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: cream,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.lock_rounded, size: 34, color: brown),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  'location.premium_title'.tr(),
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.kanit(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: brown,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'location.premium_body'.tr(),
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.kanit(
+                    fontSize: 12,
+                    color: Colors.black54,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: brown,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: Icon(
+                    Icons.workspace_premium_rounded,
+                    size: 17,
+                    color: AppColors.accent,
+                  ),
+                  label: Text(
+                    'premium.upgrade'.tr(),
+                    style: GoogleFonts.kanit(fontSize: 12),
+                  ),
+                  onPressed: () async {
+                    final activated = await showPremiumRequiredDialog(
+                      context,
+                      roomId: widget.roomId,
+                      roomName: 'Family Room',
+                      isParent: _isParent,
+                      message: 'location.premium_upgrade_message'.tr(),
+                    );
+                    if (activated && mounted) {
+                      setState(() {
+                        _isLoading = true;
+                        _isLocked = false;
+                      });
+                      _init();
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     if (_isLoading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
@@ -383,7 +577,7 @@ class _LocationScreenState extends State<LocationScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.location_off_rounded, size: 48, color: brown),
+                Icon(Icons.location_off_rounded, size: 48, color: brown),
                 const SizedBox(height: 12),
                 Text(
                   _errorMessage!,
@@ -400,7 +594,10 @@ class _LocationScreenState extends State<LocationScreen> {
                     _init();
                   },
                   style: ElevatedButton.styleFrom(backgroundColor: brown),
-                  child: Text('Coba Lagi', style: GoogleFonts.kanit(color: Colors.white)),
+                  child: Text(
+                    'location.retry'.tr(),
+                    style: GoogleFonts.kanit(color: Colors.white),
+                  ),
                 ),
               ],
             ),
@@ -420,10 +617,7 @@ class _LocationScreenState extends State<LocationScreen> {
           // PETA OPENSTREETMAP (gratis, tanpa API key)
           FlutterMap(
             mapController: _mapController,
-            options: MapOptions(
-              initialCenter: initialCenter,
-              initialZoom: 15,
-            ),
+            options: MapOptions(initialCenter: initialCenter, initialZoom: 15),
             children: [
               TileLayer(
                 urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
@@ -440,7 +634,7 @@ class _LocationScreenState extends State<LocationScreen> {
             right: 0,
             child: Container(
               padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 color: cream,
                 borderRadius: BorderRadius.only(
                   bottomLeft: Radius.circular(24),
@@ -457,24 +651,39 @@ class _LocationScreenState extends State<LocationScreen> {
                       child: Container(
                         width: 32,
                         height: 32,
-                        decoration: const BoxDecoration(color: brown, shape: BoxShape.circle),
-                        child: const Icon(Icons.chevron_left_rounded, color: Colors.white, size: 20),
+                        decoration: BoxDecoration(
+                          color: brown,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.chevron_left_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
                       ),
                     ),
                     Text(
                       'Location',
-                      style: GoogleFonts.kanit(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.black87),
+                      style: GoogleFonts.kanit(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.black87,
+                      ),
                     ),
                     GestureDetector(
-                      onTap: () {
-                        _updateMyLocation();
-                        _loadFamilyMembers();
-                      },
+                      onTap: _checkPremium,
                       child: Container(
                         width: 32,
                         height: 32,
-                        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                        child: const Icon(Icons.refresh_rounded, size: 18, color: brown),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.refresh_rounded,
+                          size: 18,
+                          color: brown,
+                        ),
                       ),
                     ),
                   ],
@@ -490,14 +699,18 @@ class _LocationScreenState extends State<LocationScreen> {
             left: 0,
             right: 0,
             child: Container(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.only(
                   topLeft: Radius.circular(32),
                   topRight: Radius.circular(32),
                 ),
                 boxShadow: [
-                  BoxShadow(color: Colors.black12, blurRadius: 20, offset: Offset(0, -5)),
+                  BoxShadow(
+                    color: Colors.black12,
+                    blurRadius: 20,
+                    offset: Offset(0, -5),
+                  ),
                 ],
               ),
               child: SafeArea(
@@ -506,8 +719,11 @@ class _LocationScreenState extends State<LocationScreen> {
                     ? Padding(
                         padding: const EdgeInsets.all(20),
                         child: Text(
-                          'Belum ada data lokasi anggota keluarga',
-                          style: GoogleFonts.kanit(fontSize: 12, color: Colors.grey),
+                          'location.empty_family'.tr(),
+                          style: GoogleFonts.kanit(
+                            fontSize: 12,
+                            color: Colors.grey,
+                          ),
                         ),
                       )
                     : Stack(
@@ -523,8 +739,10 @@ class _LocationScreenState extends State<LocationScreen> {
                                   _selectedIndex = index;
                                   _selectedMember = _familyMembers[index];
                                 });
-                                final lat = _familyMembers[index]['latitude'] as num?;
-                                final lng = _familyMembers[index]['longitude'] as num?;
+                                final lat =
+                                    _familyMembers[index]['latitude'] as num?;
+                                final lng =
+                                    _familyMembers[index]['longitude'] as num?;
                                 if (lat != null && lng != null) {
                                   _mapController.move(
                                     LatLng(lat.toDouble(), lng.toDouble()),
@@ -533,7 +751,12 @@ class _LocationScreenState extends State<LocationScreen> {
                                 }
                               },
                               itemBuilder: (context, index) => Padding(
-                                padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                                padding: const EdgeInsets.fromLTRB(
+                                  20,
+                                  20,
+                                  20,
+                                  8,
+                                ),
                                 child: _buildMemberCard(_familyMembers[index]),
                               ),
                             ),
@@ -543,36 +766,53 @@ class _LocationScreenState extends State<LocationScreen> {
                             Positioned(
                               left: 4,
                               child: GestureDetector(
-                                onTap: () => _selectMemberAt(_selectedIndex - 1),
+                                onTap: () =>
+                                    _selectMemberAt(_selectedIndex - 1),
                                 child: Container(
                                   padding: const EdgeInsets.all(6),
                                   decoration: BoxDecoration(
                                     color: Colors.white,
                                     shape: BoxShape.circle,
                                     boxShadow: [
-                                      BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 6),
+                                      BoxShadow(
+                                        color: Colors.black.withOpacity(0.15),
+                                        blurRadius: 6,
+                                      ),
                                     ],
                                   ),
-                                  child: const Icon(Icons.chevron_left_rounded, color: brown, size: 20),
+                                  child: Icon(
+                                    Icons.chevron_left_rounded,
+                                    color: brown,
+                                    size: 20,
+                                  ),
                                 ),
                               ),
                             ),
                           // Tombol panah kanan
-                          if (_familyMembers.length > 1 && _selectedIndex < _familyMembers.length - 1)
+                          if (_familyMembers.length > 1 &&
+                              _selectedIndex < _familyMembers.length - 1)
                             Positioned(
                               right: 4,
                               child: GestureDetector(
-                                onTap: () => _selectMemberAt(_selectedIndex + 1),
+                                onTap: () =>
+                                    _selectMemberAt(_selectedIndex + 1),
                                 child: Container(
                                   padding: const EdgeInsets.all(6),
                                   decoration: BoxDecoration(
                                     color: Colors.white,
                                     shape: BoxShape.circle,
                                     boxShadow: [
-                                      BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 6),
+                                      BoxShadow(
+                                        color: Colors.black.withOpacity(0.15),
+                                        blurRadius: 6,
+                                      ),
                                     ],
                                   ),
-                                  child: const Icon(Icons.chevron_right_rounded, color: brown, size: 20),
+                                  child: Icon(
+                                    Icons.chevron_right_rounded,
+                                    color: brown,
+                                    size: 20,
+                                  ),
                                 ),
                               ),
                             ),
@@ -582,14 +822,20 @@ class _LocationScreenState extends State<LocationScreen> {
                               bottom: 2,
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
-                                children: List.generate(_familyMembers.length, (index) {
+                                children: List.generate(_familyMembers.length, (
+                                  index,
+                                ) {
                                   final isActive = index == _selectedIndex;
                                   return Container(
-                                    margin: const EdgeInsets.symmetric(horizontal: 2),
+                                    margin: const EdgeInsets.symmetric(
+                                      horizontal: 2,
+                                    ),
                                     width: isActive ? 14 : 6,
                                     height: 6,
                                     decoration: BoxDecoration(
-                                      color: isActive ? brown : Colors.grey[300],
+                                      color: isActive
+                                          ? brown
+                                          : Colors.grey[300],
                                       borderRadius: BorderRadius.circular(3),
                                     ),
                                   );
@@ -613,10 +859,12 @@ class _LocationScreenState extends State<LocationScreen> {
   // 3) fallback terakhir ke inisial huruf nama
   // ============================================================
   Widget _buildMemberCard(Map<String, dynamic> member) {
-    final name = member['nama'] as String? ?? 'Family Member';
+    final name = member['nama'] as String? ?? 'family_member'.tr();
     final distance = _distanceToMe(member);
-    final updatedAt = member['location_update_at'] as String?;
+    final updatedAt = member['location_update_at'];
     final avatarUrl = _avatarUrlFor(member);
+    final hasLocation =
+        member['latitude'] != null && member['longitude'] != null;
 
     return Row(
       children: [
@@ -628,7 +876,11 @@ class _LocationScreenState extends State<LocationScreen> {
             color: Colors.grey[200],
             border: Border.all(color: Colors.white, width: 2),
             boxShadow: [
-              BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 8, offset: const Offset(0, 2)),
+              BoxShadow(
+                color: Colors.black.withOpacity(0.1),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
             ],
           ),
           child: ClipOval(
@@ -639,14 +891,22 @@ class _LocationScreenState extends State<LocationScreen> {
                     errorBuilder: (context, error, stackTrace) => Center(
                       child: Text(
                         name.isNotEmpty ? name[0].toUpperCase() : '?',
-                        style: GoogleFonts.kanit(fontSize: 24, fontWeight: FontWeight.w700, color: brown),
+                        style: GoogleFonts.kanit(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                          color: brown,
+                        ),
                       ),
                     ),
                   )
                 : Center(
                     child: Text(
                       name.isNotEmpty ? name[0].toUpperCase() : '?',
-                      style: GoogleFonts.kanit(fontSize: 24, fontWeight: FontWeight.w700, color: brown),
+                      style: GoogleFonts.kanit(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w700,
+                        color: brown,
+                      ),
                     ),
                   ),
           ),
@@ -660,42 +920,76 @@ class _LocationScreenState extends State<LocationScreen> {
                 children: [
                   Container(
                     padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(color: Colors.green[50], borderRadius: BorderRadius.circular(6)),
-                    child: Icon(Icons.wifi_tethering_rounded, size: 14, color: Colors.green[700]),
+                    decoration: BoxDecoration(
+                      color: hasLocation ? Colors.green[50] : Colors.grey[200],
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Icon(
+                      hasLocation
+                          ? Icons.wifi_tethering_rounded
+                          : Icons.location_off_rounded,
+                      size: 14,
+                      color: hasLocation ? Colors.green[700] : Colors.grey[600],
+                    ),
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    'Live',
-                    style: GoogleFonts.kanit(fontSize: 11, color: Colors.green[700], fontWeight: FontWeight.w600),
+                    hasLocation
+                        ? 'location.live'.tr()
+                        : 'location.unavailable'.tr(),
+                    style: GoogleFonts.kanit(
+                      fontSize: 11,
+                      color: hasLocation ? Colors.green[700] : Colors.grey[600],
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
               Text(
                 name,
-                style: GoogleFonts.kanit(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black87),
+                style: GoogleFonts.kanit(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.black87,
+                ),
               ),
               const SizedBox(height: 12),
               Row(
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.access_time_rounded, size: 16, color: Colors.grey[600]),
+                      Icon(
+                        Icons.access_time_rounded,
+                        size: 16,
+                        color: Colors.grey[600],
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         _formatUpdatedAt(updatedAt),
-                        style: GoogleFonts.kanit(fontSize: 11, color: Colors.grey[700]),
+                        style: GoogleFonts.kanit(
+                          fontSize: 11,
+                          color: Colors.grey[700],
+                        ),
                       ),
                     ],
                   ),
                   const SizedBox(width: 24),
                   Row(
                     children: [
-                      Icon(Icons.location_on_rounded, size: 16, color: Colors.grey[600]),
+                      Icon(
+                        Icons.location_on_rounded,
+                        size: 16,
+                        color: Colors.grey[600],
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         _formatDistance(distance),
-                        style: GoogleFonts.kanit(fontSize: 11, color: Colors.grey[700], fontWeight: FontWeight.w600),
+                        style: GoogleFonts.kanit(
+                          fontSize: 11,
+                          color: Colors.grey[700],
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ],
                   ),
