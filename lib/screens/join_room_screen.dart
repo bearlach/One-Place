@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../services/oneplace_session.dart';
 import '../services/room_feature_catalog.dart';
+import '../services/room_refresh_notifier.dart';
 import '../theme/app_theme.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -87,15 +88,8 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
         return;
       }
 
-      final role =
-          supabase.auth.currentUser?.userMetadata?['role'] as String? ??
-          'child';
-      final table = role == 'parents' ? 'parents' : 'child';
-
-      await supabase
-          .from(table)
-          .update({'id_room': roomId})
-          .eq('id_user', userId);
+      await OnePlaceSession.linkUserToRoom(roomId: roomId, userId: userId);
+      RoomRefreshNotifier.bump();
 
       final memberCount = await OnePlaceSession.memberCount(roomId);
       final featuresList = RoomFeatureCatalog.normalizeIds(room['features']);

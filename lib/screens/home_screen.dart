@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
@@ -10,6 +11,7 @@ import '../widgets/character_avatar.dart';
 import '../widgets/feature_locked_screen.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'create_room_screen.dart';
@@ -33,6 +35,7 @@ import '../services/oneplace_session.dart';
 import '../services/premium_gate.dart';
 import '../services/room_feature_catalog.dart';
 import '../services/room_feature_service.dart';
+import '../services/room_refresh_notifier.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -41,7 +44,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   static Color get primaryBrown => AppColors.brown;
   static Color get lightCream => AppColors.cream;
   static Color get bgColor => AppColors.offWhite;
@@ -64,6 +67,11 @@ class _HomeScreenState extends State<HomeScreen> {
   Map<String, String?> _featureIconUrls = {};
 
   bool _loadingRoom = true;
+  bool _freshRoomLoaded = false;
+  bool _freshNotesLoaded = false;
+  bool _roomFetchInFlight = false;
+  bool _roomRefreshQueued = false;
+  DateTime? _lastRoomFetchAt;
   bool _parentInRoom = false;
   Set<String> _openFeatureKeys = <String>{};
   String? _selectedFeatureId = RoomFeatureCatalog.groupChatId;
@@ -73,8 +81,29 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    RoomRefreshNotifier.instance.addListener(_onRoomChanged);
+    unawaited(_restoreCachedRoom());
     _fetchRoomId();
     unawaited(_loadMyAvatar());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    RoomRefreshNotifier.instance.removeListener(_onRoomChanged);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _fetchRoomId(force: true);
+    }
+  }
+
+  void _onRoomChanged() {
+    if (mounted) _fetchRoomId(force: true);
   }
 
   Future<void> _loadMyAvatar() async {
@@ -164,6 +193,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _clearRoomState() {
+    final previousRoomId = _roomId;
     _roomId = null;
     _roomName = '';
     _roomCode = null;
@@ -177,9 +207,142 @@ class _HomeScreenState extends State<HomeScreen> {
     _openFeatureKeys = <String>{};
     _parentInRoom = false;
     _loadingRoom = false;
+    _freshRoomLoaded = false;
+    _freshNotesLoaded = false;
+    if (previousRoomId != null) unawaited(_clearNotesCache(previousRoomId));
+    unawaited(_clearRoomCache());
   }
 
-  static const Duration _roomQueryTimeout = Duration(seconds: 15);
+  static const String _roomCacheKey = 'oneplace_room_cache';
+  static const String _notesCachePrefix = 'oneplace_notes_cache_';
+  static const Duration _recentFetchGuard = Duration(milliseconds: 600);
+  static const Duration _roomQueryTimeout = Duration(seconds: 6);
+
+  String _notesCacheKey(dynamic roomId) => '$_notesCachePrefix$roomId';
+
+  Future<void> _restoreCachedRoom() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_roomCacheKey);
+      if (raw == null || !mounted || _freshRoomLoaded) return;
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final id = data['id_room'];
+      if (id == null) return;
+      final features = data['features'];
+      final namesRaw = data['member_names'];
+      final photosRaw = data['member_photos'];
+      final openRaw = data['open_feature_keys'];
+      if (!mounted || _freshRoomLoaded) return;
+      setState(() {
+        _roomId = id.toString();
+        _roomName = data['nama_room'] as String? ?? '';
+        _roomCode = data['kode'] as String?;
+        _roomPhotoUrl = data['photo_url'] as String?;
+        _enabledFeatureIds = features is List
+            ? features.map((e) => e.toString()).toList()
+            : <String>[];
+        final cachedCount = data['member_count'];
+        _memberCount = cachedCount is num ? cachedCount.round() : 1;
+        _memberNames = namesRaw is Map
+            ? Map<String, String>.from(
+                namesRaw.map((k, v) => MapEntry(k.toString(), v.toString())),
+              )
+            : <String, String>{};
+        _memberPhotos = photosRaw is Map
+            ? Map<String, String?>.from(
+                photosRaw.map((k, v) => MapEntry(k.toString(), v?.toString())),
+              )
+            : <String, String?>{};
+        _openFeatureKeys = openRaw is List
+            ? openRaw.map((e) => e.toString()).toSet()
+            : <String>{};
+        _parentInRoom = data['is_parent'] == true;
+        _loadingRoom = false;
+      });
+      unawaited(_restoreCachedNotes(id));
+    } catch (e) {
+      debugPrint('Gagal memulihkan cache room Home: $e');
+    }
+  }
+
+  Future<void> _restoreCachedNotes(dynamic roomId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_notesCacheKey(roomId));
+      if (raw == null || _freshNotesLoaded || !mounted) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List || _freshNotesLoaded || !mounted) return;
+      setState(() {
+        _latestNotes = decoded
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      });
+    } catch (e) {
+      debugPrint('Gagal memulihkan cache catatan Home: $e');
+    }
+  }
+
+  Future<void> _cacheNotes(
+    dynamic roomId,
+    List<Map<String, dynamic>> notes,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_notesCacheKey(roomId), jsonEncode(notes));
+    } catch (e) {
+      debugPrint('Gagal simpan cache catatan Home: $e');
+    }
+  }
+
+  Future<void> _clearNotesCache(dynamic roomId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_notesCacheKey(roomId));
+    } catch (e) {
+      debugPrint('Gagal hapus cache catatan Home: $e');
+    }
+  }
+
+  Future<void> _cacheRoom(
+    dynamic roomId,
+    Map<String, dynamic> room,
+    bool parentInRoom, {
+    int? memberCount,
+    Map<String, String>? memberNames,
+    Map<String, String?>? memberPhotos,
+    Set<String>? openFeatureKeys,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _roomCacheKey,
+        jsonEncode({
+          'id_room': roomId.toString(),
+          'nama_room': room['nama_room'],
+          'kode': room['kode'],
+          'photo_url': room['photo_url'],
+          'features': RoomFeatureCatalog.normalizeIds(room['features']),
+          'is_parent': parentInRoom,
+          'member_count': memberCount ?? _memberCount,
+          'member_names': memberNames ?? _memberNames,
+          'member_photos': memberPhotos ?? _memberPhotos,
+          'open_feature_keys': (openFeatureKeys ?? _openFeatureKeys).toList(),
+        }),
+      );
+    } catch (e) {
+      debugPrint('Gagal simpan cache room Home: $e');
+    }
+  }
+
+  Future<void> _clearRoomCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_roomCacheKey);
+    } catch (e) {
+      debugPrint('Gagal hapus cache room Home: $e');
+    }
+  }
 
   Future<T> _timedQuery<T>(String label, Future<T> future) async {
     final sw = Stopwatch()..start();
@@ -216,7 +379,7 @@ class _HomeScreenState extends State<HomeScreen> {
             content: Text(message),
             duration: const Duration(seconds: 6),
             action: SnackBarAction(
-              label: 'Coba lagi',
+              label: 'home.retry'.tr(),
               onPressed: _fetchRoomId,
             ),
           ),
@@ -224,18 +387,103 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  Future<T> _timed<T>(String label, Future<T> f) async {
+  /// Query pendukung (anggota, fitur, daftar anggota) tidak boleh menggagalkan
+  /// seluruh beranda. Kalau gagal/timeout, pakai nilai kosong dan tetap tampilkan
+  /// room yang sudah ditemukan.
+  Future<T> _bestEffort<T>(String label, Future<T> future, T fallback) async {
     final sw = Stopwatch()..start();
     try {
-      final r = await f.timeout(const Duration(seconds: 15));
+      final result = await future.timeout(_roomQueryTimeout);
       debugPrint('TIMING $label OK: ${sw.elapsedMilliseconds} ms');
-      return r;
+      return result;
     } catch (e) {
-      debugPrint('TIMING $label GAGAL setelah ${sw.elapsedMilliseconds} ms: $e');
-      rethrow;
+      debugPrint(
+        'TIMING $label gagal (${sw.elapsedMilliseconds} ms), pakai fallback: $e',
+      );
+      return fallback;
     }
   }
-  Future<void> _fetchRoomId() async {
+
+  Future<dynamic> _findRoomIdForUser(SupabaseClient supabase, User user) async {
+    final role = user.userMetadata?['role'] as String? ?? 'child';
+    final preferredTable = role == 'child' ? 'child' : 'parents';
+    final otherTable = preferredTable == 'child' ? 'parents' : 'child';
+
+    // Dua lookup yang paling mungkin langsung paralel. Tabel lawan hanya
+    // dipanggil kalau keduanya kosong (misal metadata role basi setelah OAuth).
+    final (preferredRows, adminRows) = await (
+      _bestEffort<List<Map<String, dynamic>>>(
+        'cari_room_$preferredTable',
+        supabase
+            .from(preferredTable)
+            .select('id_room')
+            .eq('id_user', user.id)
+            .limit(1),
+        const <Map<String, dynamic>>[],
+      ),
+      // Fallback: room sudah dibuat tetapi id_room tidak tersimpan di tabel peran.
+      _bestEffort<List<Map<String, dynamic>>>(
+        'cari_room_fallback_id_admin',
+        supabase
+            .from('family_room')
+            .select('id_room')
+            .eq('id_admin', user.id)
+            .limit(1),
+        const <Map<String, dynamic>>[],
+      ),
+    ).wait;
+
+    for (final rows in [preferredRows, adminRows]) {
+      for (final row in rows) {
+        final id = row['id_room'];
+        if (id != null) return id;
+      }
+    }
+
+    final otherRows = await _bestEffort<List<Map<String, dynamic>>>(
+      'cari_room_$otherTable',
+      supabase
+          .from(otherTable)
+          .select('id_room')
+          .eq('id_user', user.id)
+          .limit(1),
+      const <Map<String, dynamic>>[],
+    );
+    for (final row in otherRows) {
+      final id = row['id_room'];
+      if (id != null) return id;
+    }
+    return null;
+  }
+
+  /// Guard supaya notifier, lifecycle, dan tap berturut-turu tidak menjalankan
+  /// 8+ query yang sama bersamaan. Force dipakai saat room benar-benar berubah.
+  Future<void> _fetchRoomId({bool force = false}) async {
+    if (_roomFetchInFlight) {
+      if (force) _roomRefreshQueued = true;
+      return;
+    }
+    final now = DateTime.now();
+    if (!force &&
+        _lastRoomFetchAt != null &&
+        now.difference(_lastRoomFetchAt!) < _recentFetchGuard) {
+      return;
+    }
+
+    _roomFetchInFlight = true;
+    _lastRoomFetchAt = now;
+    try {
+      await _fetchRoomIdNow();
+    } finally {
+      _roomFetchInFlight = false;
+      if (_roomRefreshQueued) {
+        _roomRefreshQueued = false;
+        unawaited(_fetchRoomId(force: true));
+      }
+    }
+  }
+
+  Future<void> _fetchRoomIdNow() async {
     final supabase = Supabase.instance.client;
     final user = supabase.auth.currentUser;
 
@@ -247,88 +495,22 @@ class _HomeScreenState extends State<HomeScreen> {
     final totalSw = Stopwatch()..start();
 
     try {
-      final role = user.userMetadata?['role'] as String? ?? 'child';
-      final preferredTable = role == 'child' ? 'child' : 'parents';
-      final tableOrder = [
-        preferredTable,
-        preferredTable == 'child' ? 'parents' : 'child',
-      ];
-
-      dynamic roomId;
-
-      final lookupSw = Stopwatch()..start();
-      for (final table in tableOrder) {
-        final rows = await _timedQuery(
-          'cari_room_$table',
-          supabase.from(table).select('id_room').eq('id_user', user.id),
-        );
-
-        for (final row in List<Map<String, dynamic>>.from(rows)) {
-          if (row['id_room'] != null) {
-            roomId = row['id_room'];
-            break;
-          }
-        }
-
-        if (roomId != null) break;
-      }
-      lookupSw.stop();
-      debugPrint(
-        'TIMING _fetchRoomId setelah cari room: ${lookupSw.elapsedMilliseconds} ms',
-      );
+      final dynamic roomId = await _findRoomIdForUser(supabase, user);
 
       if (roomId == null) {
         if (mounted) setState(_clearRoomState);
         return;
       }
 
-      final parallelSw = Stopwatch()..start();
-      final (
-        parentInRoom,
-        room,
-        memberCount,
-        parentsInRoom,
-        childInRoom,
-        openFeatureKeys,
-      ) = await (
-        _timedQuery(
-          'isParent',
-          _timed('isParent', OnePlaceSession.isParent(roomId, user.id)),
-        ),
-        _timedQuery(
-          'family_room',
-          _timed('family_room', supabase
-              .from('family_room')
-              .select()
-              .eq('id_room', roomId)
-              .maybeSingle()),
-        ),
-        _timedQuery(
-          'memberCount',
-          _timed('memberCount', OnePlaceSession.memberCount(roomId)),
-        ),
-        _timedQuery(
-          'parents',
-          _timed('parents', supabase
-              .from('parents')
-              .select('id_user, nama, photo_url')
-              .eq('id_room', roomId)),
-        ),
-        _timedQuery(
-          'child',
-          _timed('child', supabase
-              .from('child')
-              .select('id_user, nama, photo_url')
-              .eq('id_room', roomId)),
-        ),
-        _timedQuery(
-          'RoomFeatureService.refresh',
-          _timed('featureRefresh', RoomFeatureService.refresh(roomId)),
-        ),
-      ).wait;
-      parallelSw.stop();
-      debugPrint(
-        'TIMING _fetchRoomId setelah semua query: ${parallelSw.elapsedMilliseconds} ms',
+      // Satu-satunya query wajib: room itu sendiri. Query pendukung di bawah
+      // tidak boleh membuat room yang sudah ada dianggap gagal dimuat.
+      final dynamic room = await _timedQuery(
+        'family_room',
+        supabase
+            .from('family_room')
+            .select()
+            .eq('id_room', roomId)
+            .maybeSingle(),
       );
 
       if (room == null) {
@@ -336,6 +518,70 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
 
+      final isAdmin = room['id_admin']?.toString() == user.id;
+      final features = RoomFeatureCatalog.normalizeIds(room['features']);
+
+      // Tampilkan room SEGERA setelah data utama didapat. Jumlah anggota,
+      // daftar anggota, dan fitur premium menyusul di background.
+      if (!mounted) return;
+      final roomChanged = _roomId?.toString() != roomId.toString();
+      setState(() {
+        if (roomChanged) {
+          _latestNotes = [];
+          _freshNotesLoaded = false;
+        }
+        _roomId = roomId;
+        _roomName = (room['nama_room'] as String?) ?? '';
+        _roomCode = room['kode'] as String?;
+        _roomPhotoUrl = room['photo_url'] as String?;
+        _enabledFeatureIds = features;
+        _featureIconUrls = {
+          for (final entry in RoomFeatureCatalog.customIconColumns.entries)
+            entry.key: room[entry.value] as String?,
+        };
+        _parentInRoom = isAdmin;
+        _loadingRoom = false;
+      });
+      _freshRoomLoaded = true;
+      unawaited(_cacheRoom(roomId, room, isAdmin));
+
+      final (
+        parentInRoomFromTable,
+        memberCount,
+        parentsInRoom,
+        childInRoom,
+        openFeatureKeys,
+      ) = await (
+        _bestEffort<bool>(
+          'isParent',
+          OnePlaceSession.isParent(roomId, user.id),
+          false,
+        ),
+        _bestEffort<int>('memberCount', OnePlaceSession.memberCount(roomId), 1),
+        _bestEffort<List<Map<String, dynamic>>>(
+          'parents',
+          supabase
+              .from('parents')
+              .select('id_user, nama, photo_url')
+              .eq('id_room', roomId),
+          const <Map<String, dynamic>>[],
+        ),
+        _bestEffort<List<Map<String, dynamic>>>(
+          'child',
+          supabase
+              .from('child')
+              .select('id_user, nama, photo_url')
+              .eq('id_room', roomId),
+          const <Map<String, dynamic>>[],
+        ),
+        _bestEffort<Set<String>>(
+          'RoomFeatureService.refresh',
+          RoomFeatureService.refresh(roomId),
+          const <String>{},
+        ),
+      ).wait;
+
+      if (!mounted) return;
       final memberNames = <String, String>{};
       final memberPhotos = <String, String?>{};
 
@@ -350,34 +596,33 @@ class _HomeScreenState extends State<HomeScreen> {
         memberPhotos[id] = member['photo_url'] as String?;
       }
 
-      final features = RoomFeatureCatalog.normalizeIds(room['features']);
-
-      if (!mounted) return;
-
+      // Admin room pasti orang tua, walau tabel parents tidak terbaca.
+      final parentInRoom = parentInRoomFromTable || isAdmin;
       setState(() {
-        _roomId = roomId;
-        _roomName = (room['nama_room'] as String?) ?? '';
-        _roomCode = room['kode'] as String?;
-        _roomPhotoUrl = room['photo_url'] as String?;
         _memberCount = memberCount;
-        _enabledFeatureIds = features;
-        _featureIconUrls = {
-          for (final entry in RoomFeatureCatalog.customIconColumns.entries)
-            entry.key: room[entry.value] as String?,
-        };
         _memberNames = memberNames;
         _memberPhotos = memberPhotos;
         _parentInRoom = parentInRoom;
         _openFeatureKeys = openFeatureKeys;
-        _loadingRoom = false;
       });
+      unawaited(
+        _cacheRoom(
+          roomId,
+          room,
+          parentInRoom,
+          memberCount: memberCount,
+          memberNames: memberNames,
+          memberPhotos: memberPhotos,
+          openFeatureKeys: openFeatureKeys,
+        ),
+      );
+      // Catatan diambil di background setelah data utama tampil.
+      unawaited(_fetchLatestNotes(roomId));
 
       totalSw.stop();
       debugPrint(
         'TIMING _fetchRoomId total selesai: ${totalSw.elapsedMilliseconds} ms',
       );
-
-      _fetchLatestNotes(roomId);
     } catch (e) {
       totalSw.stop();
       debugPrint(
@@ -388,45 +633,26 @@ class _HomeScreenState extends State<HomeScreen> {
         _loadingRoom = false;
       });
       final message = _isTimeoutError(e)
-          ? 'Koneksi timeout saat memuat ruang. Periksa internet atau coba lagi.'
-          : 'Gagal memuat data ruang. Silakan coba lagi.';
+          ? 'home.room_load_timeout'.tr()
+          : 'home.room_load_failed'.tr();
       _showRoomLoadError(message);
     }
   }
 
   Future<void> _fetchLatestNotes(dynamic roomId) async {
     try {
-      final supabase = Supabase.instance.client;
-
-      final childRows = await supabase
-          .from('child')
-          .select('id_user')
-          .eq('id_room', roomId);
-
-      final childIds = (childRows as List)
-          .map((e) => e['id_user'].toString())
-          .toList();
-
-      if (childIds.isEmpty) {
-        if (mounted) {
-          setState(() {
-            _latestNotes = [];
-          });
-        }
-        return;
-      }
-
-      final choresRows = await supabase
+      // `todos` sudah punya id_room, jadi tidak perlu query `child` dulu.
+      final rows = await Supabase.instance.client
           .from('todos')
           .select(
             'id_tugas, id_child, judul, deskripsi_tugas, status, bukti_foto, created_at',
           )
           .eq('id_room', roomId)
-          .inFilter('id_child', childIds)
           .order('created_at', ascending: false)
-          .limit(10);
+          .limit(10)
+          .timeout(_roomQueryTimeout);
 
-      final notes = List<Map<String, dynamic>>.from(choresRows)
+      final notes = List<Map<String, dynamic>>.from(rows)
           .map(
             (row) => {
               'source': 'chores',
@@ -443,20 +669,20 @@ class _HomeScreenState extends State<HomeScreen> {
           .toList();
 
       notes.sort(
-        (a, b) => (b['created_at'] ?? '').compareTo(a['created_at'] ?? ''),
+        (a, b) => (b['created_at'] ?? '').toString().compareTo(
+          (a['created_at'] ?? '').toString(),
+        ),
       );
 
-      if (!mounted) return;
-
+      if (!mounted || _roomId?.toString() != roomId.toString()) return;
+      _freshNotesLoaded = true;
+      unawaited(_cacheNotes(roomId, notes));
       setState(() {
         _latestNotes = notes.take(10).toList();
       });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _latestNotes = [];
-        });
-      }
+      // Jangan hapus cache saat jaringan gagal: tetap tampilkan catatan terakhir.
+      debugPrint('Gagal muat catatan terbaru: $e');
     }
   }
 
@@ -489,7 +715,8 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
 
-      _fetchRoomId();
+      // create/join/keluar sudah memicu RoomRefreshNotifier; tidak perlu
+      // mengulang seluruh query di sini.
       return;
     }
 
@@ -601,7 +828,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    _fetchRoomId();
+    // RoomRefreshNotifier sudah dipanggil create/join saat berhasil.
   }
 
   Future<void> _showLockedFeature(
@@ -616,7 +843,7 @@ class _HomeScreenState extends State<HomeScreen> {
           roomId: _roomId,
           roomName: _roomName,
           isParent: _isParent,
-          onUnlocked: () => unawaited(_fetchRoomId()),
+          onUnlocked: () => unawaited(_fetchRoomId(force: true)),
         ),
       ),
     );
@@ -674,21 +901,20 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         if (!context.mounted) return;
         if (!premium) {
-          await showPremiumRequiredDialog(
+          final unlocked = await showPremiumRequiredDialog(
             context,
             roomId: _roomId,
             roomName: _roomName,
             isParent: _isParent,
             message: 'home.location_premium_required'.tr(),
           );
-          await _fetchRoomId();
+          if (unlocked && mounted) await _fetchRoomId(force: true);
           break;
         }
         await Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => LocationScreen(roomId: _roomId)),
         );
-        if (mounted) await _fetchRoomId();
         break;
 
       case RoomFeatureCatalog.recipesId:
@@ -720,7 +946,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         );
-        if (mounted) await _fetchRoomId();
         break;
 
       case RoomFeatureCatalog.emergencyId:
@@ -738,7 +963,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 ActivityReportScreen(roomId: _roomId, roomName: _roomName),
           ),
         );
-        if (mounted) await _fetchRoomId();
         break;
 
       case RoomFeatureCatalog.calendarId:
@@ -764,7 +988,6 @@ class _HomeScreenState extends State<HomeScreen> {
             builder: (_) => GalleryScreen(roomId: _roomId, roomName: _roomName),
           ),
         );
-        if (mounted) await _fetchRoomId();
         break;
 
       case RoomFeatureCatalog.characterId:
@@ -774,13 +997,13 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         if (!context.mounted) return;
         if (!characterOpen) {
-          await showPremiumRequiredDialog(
+          final unlocked = await showPremiumRequiredDialog(
             context,
             roomId: _roomId,
             roomName: _roomName,
             isParent: _isParent,
           );
-          await _fetchRoomId();
+          if (unlocked && mounted) await _fetchRoomId(force: true);
           break;
         }
         await Navigator.push(
@@ -789,7 +1012,6 @@ class _HomeScreenState extends State<HomeScreen> {
             builder: (_) => CharacterCustomizationScreen(roomId: _roomId),
           ),
         );
-        if (mounted) await _fetchRoomId();
         break;
     }
   }
@@ -885,7 +1107,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                           builder: (_) => const ProfileScreen(),
                                         ),
                                       );
-                                      if (mounted) await _fetchRoomId();
                                     },
                                     child: Container(
                                       width: 40,
@@ -1263,6 +1484,7 @@ class _HomeScreenState extends State<HomeScreen> {
         border: Border.all(color: Colors.grey.shade100),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             padding: const EdgeInsets.all(9),

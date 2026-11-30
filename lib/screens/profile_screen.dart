@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import '../services/character_avatar_resolver.dart';
 import '../services/character_catalog.dart';
 import '../services/character_service.dart';
+import '../services/oneplace_session.dart';
 import '../services/push_notification_service.dart';
+import '../services/room_refresh_notifier.dart';
 import '../theme/app_theme.dart';
 import '../widgets/character_avatar.dart';
 import 'package:easy_localization/easy_localization.dart';
@@ -15,7 +17,9 @@ import 'sign_in_screen.dart';
 import 'welcome_screen.dart';
 import 'edit_profile_screen.dart';
 import 'settings_screen.dart';
-import 'premium_page.dart';
+import 'premium_screen.dart';
+import 'notification_screen.dart';
+import 'family_room_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -78,11 +82,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ? Image.network(url, fit: BoxFit.cover)
         : Container(
             color: AppColors.header,
-            child: Icon(
-              Icons.person_rounded,
-              size: 40,
-              color: brown,
-            ),
+            child: Icon(Icons.person_rounded, size: 40, color: brown),
           );
   }
 
@@ -98,6 +98,78 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (result == true && mounted) {
       setState(() {}); // refresh biar data terbaru (nama/foto) ke-load
       unawaited(_loadMyAvatar());
+    }
+  }
+
+  Future<void> _goToMyRoom() async {
+    try {
+      final session = await OnePlaceSession.resolve();
+      if (!mounted) return;
+      if (session == null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('room.not_found'.tr())));
+        return;
+      }
+      final memberCount = await OnePlaceSession.memberCount(session.roomId);
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => FamilyRoomScreen(
+            roomId: session.roomId,
+            roomName: session.roomName,
+            enabledFeatureIds: session.features,
+            roomCode: session.roomCode,
+            memberCount: memberCount,
+            photoUrl: session.photoUrl,
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Gagal buka room dari profil: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('home.room_load_failed'.tr())));
+    }
+  }
+
+  Future<void> _goToPremium() async {
+    try {
+      final session = await OnePlaceSession.resolve();
+      if (!mounted) return;
+      if (session == null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('room.not_found'.tr())));
+        return;
+      }
+
+      final activated = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PremiumScreen(
+            roomId: session.roomId,
+            roomName: session.roomName,
+            isParent: session.isParent,
+          ),
+        ),
+      );
+
+      if (activated == true && mounted) {
+        // Beranda ikut berubah saat paket premium aktif.
+        RoomRefreshNotifier.bump();
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('premium.payment_success'.tr())));
+      }
+    } catch (e) {
+      debugPrint('Gagal buka premium dari profil: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('home.room_load_failed'.tr())));
     }
   }
 
@@ -150,9 +222,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ),
                         ],
                       ),
-                      child: ClipOval(
-                        child: _myAvatarWidget(),
-                      ),
+                      child: ClipOval(child: _myAvatarWidget()),
                     ),
                   ],
                 ),
@@ -263,11 +333,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   _buildMenuItem(
                     Icons.person_outline_rounded,
                     'personal_information'.tr(),
+                    onTap: _goToEditProfile,
                   ),
                   Divider(height: 1, color: AppColors.divider, indent: 56),
                   _buildMenuItem(
                     Icons.notifications_none_rounded,
                     'notification'.tr(),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const NotificationScreen(),
+                      ),
+                    ),
                   ),
                 ]),
 
@@ -278,15 +355,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   _buildMenuItem(
                     Icons.workspace_premium_rounded,
                     'profile.upgrade_premium'.tr(),
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const PremiumPage()),
-                      );
-                    },
+                    onTap: _goToPremium,
                   ),
                   Divider(height: 1, color: AppColors.divider, indent: 56),
-                  _buildMenuItem(Icons.home_outlined, 'my_room'.tr()),
+                  _buildMenuItem(
+                    Icons.home_outlined,
+                    'my_room'.tr(),
+                    onTap: _goToMyRoom,
+                  ),
                   Divider(height: 1, color: AppColors.divider, indent: 56),
                   _buildMenuItem(
                     Icons.settings_outlined,
@@ -304,6 +380,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   _buildMenuItem(
                     Icons.help_outline_rounded,
                     'help_support'.tr(),
+                    onTap: () => showAboutDialog(
+                      context: context,
+                      applicationName: 'OnePlace',
+                      applicationVersion: '1.0.0',
+                      children: [
+                        Text(
+                          'help_support_body'.tr(),
+                          style: GoogleFonts.kanit(fontSize: 13),
+                        ),
+                      ],
+                    ),
                   ),
                   Divider(height: 1, color: AppColors.divider, indent: 56),
                   _buildLanguageSelector(),

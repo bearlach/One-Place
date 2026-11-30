@@ -23,6 +23,7 @@ import '../services/oneplace_session.dart';
 import '../services/premium_gate.dart';
 import '../services/room_feature_catalog.dart';
 import '../services/room_feature_service.dart';
+import '../services/room_refresh_notifier.dart';
 import '../services/family_room_service.dart';
 import '../widgets/feature_locked_screen.dart';
 import '../services/payment_service.dart';
@@ -565,6 +566,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
   }
 
   void _kembaliKeBeranda(String pesan, {bool error = false}) {
+    RoomRefreshNotifier.bump();
     final messenger = ScaffoldMessenger.of(context);
     Navigator.pushAndRemoveUntil(
       context,

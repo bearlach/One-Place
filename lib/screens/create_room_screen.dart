@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/oneplace_session.dart';
 import '../services/room_feature_catalog.dart';
+import '../services/room_refresh_notifier.dart';
 import 'app_bottom_nav.dart';
 import 'family_room_screen.dart';
 import 'main_navigation_screen.dart';
@@ -104,31 +105,39 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
 
       final roomId = roomResponse['id_room'];
 
-      final linked = await supabase
-    .from('parents')
-    .update({'id_room': roomId})
-    .eq('id_user', userId)
-    .select();
-
-if (linked.isEmpty) {
-  throw Exception('id_room di parents tidak terupdate');
-}
+      // Room sudah tersimpan. Mulai dari sini kegagalan apa pun tidak boleh
+      // dilaporkan sebagai "gagal membuat room", karena room tetap ada.
+      await OnePlaceSession.linkUserToRoom(roomId: roomId, userId: userId);
+      RoomRefreshNotifier.bump();
 
       String? photoUrl;
       if (_photoBytes != null) {
         final fileName =
             'gallery/$roomId/$userId/room_${DateTime.now().millisecondsSinceEpoch}.jpg';
-        await supabase.storage
-            .from('room-photos')
-            .uploadBinary(fileName, _photoBytes!);
-        photoUrl = supabase.storage.from('room-photos').getPublicUrl(fileName);
-        await supabase
-            .from('family_room')
-            .update({'photo_url': photoUrl})
-            .eq('id_room', roomId);
+        try {
+          await supabase.storage
+              .from('room-photos')
+              .uploadBinary(fileName, _photoBytes!);
+          photoUrl = supabase.storage
+              .from('room-photos')
+              .getPublicUrl(fileName);
+          await supabase
+              .from('family_room')
+              .update({'photo_url': photoUrl})
+              .eq('id_room', roomId);
+        } catch (e) {
+          debugPrint('Gagal upload foto room (room tetap dibuat): $e');
+          photoUrl = null;
+        }
       }
 
-      final memberCount = await OnePlaceSession.memberCount(roomId);
+      int memberCount;
+      try {
+        memberCount = await OnePlaceSession.memberCount(roomId);
+      } catch (e) {
+        debugPrint('Gagal hitung anggota room: $e');
+        memberCount = 1;
+      }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

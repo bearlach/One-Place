@@ -66,19 +66,83 @@ class OnePlaceSession {
     return parsed != null && parsed > 0 ? parsed : maxFreeMembers;
   }
 
-  static Future<String?> findRoomId(String userId) async {
-    for (final table in ['parents', 'child']) {
-      final rows = await _client
-          .from(table)
-          .select('id_room')
-          .eq('id_user', userId)
-          .limit(1);
-      for (final row in List<Map<String, dynamic>>.from(rows)) {
-        final roomId = row['id_room'];
-        if (roomId != null) return roomId.toString();
-      }
+  static Future<List<dynamic>> _safeRows(
+    String label,
+    Future<List<Map<String, dynamic>>> future,
+  ) async {
+    try {
+      return await future;
+    } catch (e) {
+      // RLS bisa menolak SELECT pada salah satu tabel. Jangan biarkan satu
+      // tabel yang gagal menghentikan pencarian/fallback di tabel lainnya.
+      debugPrint('Gagal query $label: $e');
+      return const <dynamic>[];
+    }
+  }
+
+  static String? _firstRoomId(Iterable<dynamic> rows) {
+    for (final row in rows) {
+      final raw = row is Map ? row['id_room'] : null;
+      if (raw != null) return raw.toString();
     }
     return null;
+  }
+
+  static Future<String?> findRoomId(String userId) async {
+    if (userId.isEmpty) return null;
+
+    // Dua sumber paling mungkin dijalankan paralel. Tabel lawan hanya
+    // dipanggil kalau keduanya kosong (misal metadata role basi setelah OAuth).
+    final (parentRows, adminRows) = await (
+      _safeRows(
+        'parents',
+        _client
+            .from('parents')
+            .select('id_room')
+            .eq('id_user', userId)
+            .limit(1),
+      ),
+      // Fallback: room bisa tersimpan di family_room walaupun id_room gagal
+      // ditautkan ke tabel peran (misal RLS / role basi).
+      _safeRows(
+        'family_room id_admin',
+        _client
+            .from('family_room')
+            .select('id_room')
+            .eq('id_admin', userId)
+            .limit(1),
+      ),
+    ).wait;
+
+    final roomId = _firstRoomId(parentRows) ?? _firstRoomId(adminRows);
+    if (roomId != null) return roomId;
+
+    final childRows = await _safeRows(
+      'child',
+      _client.from('child').select('id_room').eq('id_user', userId).limit(1),
+    );
+    return _firstRoomId(childRows);
+  }
+
+  /// Menautkan room ke baris profil user.
+  ///
+  /// Update dilakukan ke kedua tabel peran (yang tidak punya baris cukup
+  /// diabaikan oleh Supabase) supaya metadata role yang basi tidak membuat
+  /// id_room tersimpan di tabel yang salah.
+  static Future<void> linkUserToRoom({
+    required dynamic roomId,
+    required String userId,
+  }) async {
+    for (final table in ['parents', 'child']) {
+      try {
+        await _client
+            .from(table)
+            .update({'id_room': roomId})
+            .eq('id_user', userId);
+      } catch (e) {
+        debugPrint('Gagal tautkan id_room ke tabel $table: $e');
+      }
+    }
   }
 
   static Future<RoomSession?> resolve() async {
@@ -88,21 +152,24 @@ class OnePlaceSession {
     final roomId = await findRoomId(user.id);
     if (roomId == null) return null;
 
-    final room = await _client
-        .from('family_room')
-        .select()
-        .eq('id_room', roomId)
-        .maybeSingle();
+    final (room, parentRows, childRows) = await (
+      _client.from('family_room').select().eq('id_room', roomId).maybeSingle(),
+      _safeRows(
+        'anggota parents',
+        _client
+            .from('parents')
+            .select('id_user, nama, photo_url')
+            .eq('id_room', roomId),
+      ),
+      _safeRows(
+        'anggota child',
+        _client
+            .from('child')
+            .select('id_user, nama, photo_url')
+            .eq('id_room', roomId),
+      ),
+    ).wait;
     if (room == null) return null;
-
-    final parentRows = await _client
-        .from('parents')
-        .select('id_user, nama, photo_url')
-        .eq('id_room', roomId);
-    final childRows = await _client
-        .from('child')
-        .select('id_user, nama, photo_url')
-        .eq('id_room', roomId);
 
     final names = <String, String>{};
     final photos = <String, String?>{};
@@ -123,6 +190,9 @@ class OnePlaceSession {
             : 'child';
       }
     }
+
+    // Admin room selalu orang tua, walau baris parents tidak terbaca (RLS).
+    if (room['id_admin']?.toString() == user.id) role = 'parents';
 
     final features = RoomFeatureCatalog.normalizeIds(room['features']);
 
