@@ -196,6 +196,7 @@ class _TodoScreenState extends State<TodoScreen> {
     final titleController = TextEditingController();
     final descController = TextEditingController();
     String? selectedChildId = _childrenInRoom.first['id_user'];
+    String selectedCategory = 'rumah';
 
     await showDialog(
       context: context,
@@ -242,6 +243,47 @@ class _TodoScreenState extends State<TodoScreen> {
                       }).toList(),
                       onChanged: (value) =>
                           setDialogState(() => selectedChildId = value),
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'todo.category'.tr(),
+                      style: GoogleFonts.kanit(
+                        fontSize: 10,
+                        color: Colors.grey,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedCategory,
+                      items: [
+                        DropdownMenuItem<String>(
+                          value: 'rumah',
+                          child: Text(
+                            'todo.category_home'.tr(),
+                            style: GoogleFonts.kanit(fontSize: 11),
+                          ),
+                        ),
+                        DropdownMenuItem<String>(
+                          value: 'sekolah',
+                          child: Text(
+                            'todo.category_school'.tr(),
+                            style: GoogleFonts.kanit(fontSize: 11),
+                          ),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setDialogState(() => selectedCategory = value);
+                        }
+                      },
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),
                         isDense: true,
@@ -313,6 +355,7 @@ class _TodoScreenState extends State<TodoScreen> {
                         'id_parent': myId,
                         'judul': title,
                         'deskripsi_tugas': descController.text.trim(),
+                        'kategori': selectedCategory,
                       });
 
                       await Supabase.instance.client
@@ -364,103 +407,155 @@ class _TodoScreenState extends State<TodoScreen> {
       text: todo['deskripsi_tugas'] as String? ?? '',
     );
     final todoId = todo['id_tugas'] as String;
+    String selectedCategory = (todo['kategori'] as String?) == 'sekolah'
+        ? 'sekolah'
+        : 'rumah';
 
     await showDialog(
       context: context,
       builder: (context) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          titlePadding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-          contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-          actionsPadding: const EdgeInsets.fromLTRB(12, 0, 16, 12),
-          title: Text(
-            'todo.edit_task'.tr(),
-            style: GoogleFonts.kanit(fontSize: 15, fontWeight: FontWeight.w600),
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: titleController,
-                  style: GoogleFonts.kanit(fontSize: 11),
-                  decoration: InputDecoration(
-                    labelText: 'todo.task_title'.tr(),
-                    labelStyle: GoogleFonts.kanit(fontSize: 11),
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 10,
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              titlePadding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+              contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+              actionsPadding: const EdgeInsets.fromLTRB(12, 0, 16, 12),
+              title: Text(
+                'todo.edit_task'.tr(),
+                style: GoogleFonts.kanit(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'todo.category'.tr(),
+                      style: GoogleFonts.kanit(
+                        fontSize: 10,
+                        color: Colors.grey,
+                      ),
                     ),
+                    const SizedBox(height: 3),
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedCategory,
+                      items: [
+                        DropdownMenuItem<String>(
+                          value: 'rumah',
+                          child: Text(
+                            'todo.category_home'.tr(),
+                            style: GoogleFonts.kanit(fontSize: 11),
+                          ),
+                        ),
+                        DropdownMenuItem<String>(
+                          value: 'sekolah',
+                          child: Text(
+                            'todo.category_school'.tr(),
+                            style: GoogleFonts.kanit(fontSize: 11),
+                          ),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setDialogState(() => selectedCategory = value);
+                        }
+                      },
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: titleController,
+                      style: GoogleFonts.kanit(fontSize: 11),
+                      decoration: InputDecoration(
+                        labelText: 'todo.task_title'.tr(),
+                        labelStyle: GoogleFonts.kanit(fontSize: 11),
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: descController,
+                      style: GoogleFonts.kanit(fontSize: 11),
+                      maxLines: 2,
+                      decoration: InputDecoration(
+                        labelText: 'todo.description_optional'.tr(),
+                        labelStyle: GoogleFonts.kanit(fontSize: 11),
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(
+                    'cancel'.tr(),
+                    style: GoogleFonts.kanit(fontSize: 12),
                   ),
                 ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: descController,
-                  style: GoogleFonts.kanit(fontSize: 11),
-                  maxLines: 2,
-                  decoration: InputDecoration(
-                    labelText: 'todo.description_optional'.tr(),
-                    labelStyle: GoogleFonts.kanit(fontSize: 11),
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 10,
-                    ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: brown,
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                  ),
+                  onPressed: () async {
+                    final title = titleController.text.trim();
+                    if (title.isEmpty) return;
+
+                    try {
+                      await Supabase.instance.client
+                          .from('todos')
+                          .update({
+                            'judul': title,
+                            'deskripsi_tugas': descController.text.trim(),
+                            'kategori': selectedCategory,
+                          })
+                          .eq('id_tugas', todoId);
+
+                      if (context.mounted) Navigator.pop(context);
+                      _loadData();
+                    } catch (e) {
+                      debugPrint('Gagal update tugas: $e');
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('todo.update_failed'.tr())),
+                        );
+                      }
+                    }
+                  },
+                  child: Text(
+                    'save'.tr(),
+                    style: GoogleFonts.kanit(fontSize: 12, color: Colors.white),
                   ),
                 ),
               ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(
-                'cancel'.tr(),
-                style: GoogleFonts.kanit(fontSize: 12),
-              ),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: brown,
-                minimumSize: const Size(0, 34),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-              ),
-              onPressed: () async {
-                final title = titleController.text.trim();
-                if (title.isEmpty) return;
-
-                try {
-                  await Supabase.instance.client
-                      .from('todos')
-                      .update({
-                        'judul': title,
-                        'deskripsi_tugas': descController.text.trim(),
-                      })
-                      .eq('id_tugas', todoId);
-
-                  if (context.mounted) Navigator.pop(context);
-                  _loadData();
-                } catch (e) {
-                  debugPrint('Gagal update tugas: $e');
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('todo.update_failed'.tr())),
-                    );
-                  }
-                }
-              },
-              child: Text(
-                'save'.tr(),
-                style: GoogleFonts.kanit(fontSize: 12, color: Colors.white),
-              ),
-            ),
-          ],
+            );
+          },
         );
       },
     );
@@ -616,6 +711,12 @@ class _TodoScreenState extends State<TodoScreen> {
         ),
       ),
     );
+  }
+
+  String _categoryLabel(String? category) {
+    return category == 'sekolah'
+        ? 'todo.category_school'.tr()
+        : 'todo.category_home'.tr();
   }
 
   String _statusLabel(String status) {
@@ -799,7 +900,7 @@ class _TodoScreenState extends State<TodoScreen> {
                                                 CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                _statusLabel(status),
+                                                '${_categoryLabel(todo['kategori'] as String?)} · ${_statusLabel(status)}',
                                                 style: GoogleFonts.kanit(
                                                   fontSize: 9,
                                                   color: cardTextColorSoft,

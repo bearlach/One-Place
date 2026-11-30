@@ -22,7 +22,7 @@ class RoomFeatureDefinition {
   final String label;
   final IconData icon;
   final Color iconColor;
-  final bool requiresPremium;
+  final String? requiredFeatureKey;
   final bool alwaysOn;
   final String? customIconColumn;
   final Set<RoomFeatureRole> viewRoles;
@@ -37,7 +37,7 @@ class RoomFeatureDefinition {
     required this.viewRoles,
     required this.manageRoles,
     required this.useRoles,
-    this.requiresPremium = false,
+    this.requiredFeatureKey,
     this.alwaysOn = false,
     this.customIconColumn,
   });
@@ -54,6 +54,7 @@ class RoomFeatureCatalog {
   static const String calendarId = 'calendar';
   static const String galleryId = 'gallery';
   static const String characterId = 'character';
+  static const String chatMediaFeatureKey = 'chat_media';
   static const String legacyRewardId = 'reward';
 
   static List<RoomFeatureDefinition> get all => [
@@ -93,6 +94,7 @@ class RoomFeatureCatalog {
       viewRoles: _parentOnlyRoles,
       manageRoles: _parentOnlyRoles,
       useRoles: _parentOnlyRoles,
+      requiredFeatureKey: mealPlannerId,
     ),
     RoomFeatureDefinition(
       id: locationId,
@@ -102,7 +104,7 @@ class RoomFeatureCatalog {
       viewRoles: _bothRoles,
       manageRoles: _bothRoles,
       useRoles: _bothRoles,
-      requiresPremium: true,
+      requiredFeatureKey: locationId,
       customIconColumn: 'location_icon_url',
     ),
     RoomFeatureDefinition(
@@ -120,9 +122,9 @@ class RoomFeatureCatalog {
       label: 'home.feature_activity_report'.tr(),
       icon: Icons.assessment_rounded,
       iconColor: AppColors.teal,
-      viewRoles: _bothRoles,
-      manageRoles: _bothRoles,
-      useRoles: _bothRoles,
+      viewRoles: _parentOnlyRoles,
+      manageRoles: _parentOnlyRoles,
+      useRoles: _parentOnlyRoles,
     ),
     RoomFeatureDefinition(
       id: calendarId,
@@ -141,6 +143,7 @@ class RoomFeatureCatalog {
       viewRoles: _bothRoles,
       manageRoles: _bothRoles,
       useRoles: _bothRoles,
+      requiredFeatureKey: galleryId,
     ),
     RoomFeatureDefinition(
       id: characterId,
@@ -150,14 +153,14 @@ class RoomFeatureCatalog {
       viewRoles: _bothRoles,
       manageRoles: _bothRoles,
       useRoles: _bothRoles,
-      requiresPremium: true,
+      requiredFeatureKey: characterId,
     ),
   ];
 
   static List<RoomFeatureDefinition> get forNewRoom => all
       .where(
         (feature) =>
-            !feature.requiresPremium &&
+            feature.requiredFeatureKey == null &&
             feature.viewRoles.contains(RoomFeatureRole.parent),
       )
       .toList();
@@ -186,7 +189,21 @@ class RoomFeatureCatalog {
 
   static String labelOf(String id) => find(id)?.label ?? id;
 
-  static bool isPremiumFeature(String id) => find(id)?.requiresPremium ?? false;
+  static String? requiredFeatureKey(String id) => find(id)?.requiredFeatureKey;
+
+  static bool isFeatureOpen(
+    RoomFeatureDefinition feature,
+    Set<String> openFeatureKeys,
+  ) {
+    final key = feature.requiredFeatureKey;
+    return key == null || openFeatureKeys.contains(key);
+  }
+
+  static bool isFeatureOpenById(String id, Set<String> openFeatureKeys) {
+    final feature = find(id);
+    if (feature == null) return true;
+    return isFeatureOpen(feature, openFeatureKeys);
+  }
 
   static bool isAlwaysOn(String id) => find(id)?.alwaysOn ?? false;
 

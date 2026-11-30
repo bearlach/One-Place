@@ -9,7 +9,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/meal_plan_data.dart';
 import '../services/oneplace_session.dart';
 import '../services/recipe_data.dart';
+import '../services/room_feature_catalog.dart';
+import '../services/room_feature_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/feature_locked_screen.dart';
 import 'recipes_screen.dart';
 
 String _mealTimeLabel(String mealTime) {
@@ -63,7 +66,12 @@ class _MealPlannerScreenState extends State<MealPlannerScreen> {
   Map<String, String> _names = {};
   bool _loading = true;
   bool _isParent = false;
+  bool _locked = false;
   String? _error;
+  String? _accessMessage;
+
+  String get _featureLabel =>
+      RoomFeatureCatalog.labelOf(RoomFeatureCatalog.mealPlannerId);
 
   static DateTime _mondayOf(DateTime date) {
     final today = DateTime(date.year, date.month, date.day);
@@ -84,18 +92,33 @@ class _MealPlannerScreenState extends State<MealPlannerScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _accessMessage = null;
     });
     try {
+      final isParent = await OnePlaceSession.isParent(widget.roomId);
+      await RoomFeatureService.refresh(widget.roomId);
+      if (!mounted) return;
+      setState(() => _isParent = isParent);
+
+      if (!RoomFeatureService.isOpenCached(
+        widget.roomId,
+        RoomFeatureCatalog.mealPlannerId,
+      )) {
+        setState(() {
+          _locked = true;
+          _loading = false;
+        });
+        return;
+      }
+
       final results = await Future.wait([
         MealPlanRepository.load(widget.roomId, _weekStart, _weekEnd),
         RecipeRepository.load(widget.roomId),
         OnePlaceSession.memberNames(widget.roomId),
-        OnePlaceSession.isParent(widget.roomId),
       ]);
       final plans = results[0] as List<MealPlan>;
       final recipes = results[1] as List<Recipe>;
       final names = results[2] as Map<String, String>;
-      final isParent = results[3] as bool;
       if (!isParent) {
         if (!mounted) return;
         setState(() {
@@ -124,12 +147,22 @@ class _MealPlannerScreenState extends State<MealPlannerScreen> {
         _plans = plans;
         _recipes = recipes;
         _names = names;
-        _isParent = isParent;
+        _locked = false;
         _loading = false;
       });
     } catch (e) {
       debugPrint('Gagal memuat jadwal: $e');
       if (!mounted) return;
+      if (RoomFeatureService.isAccessDenied(e)) {
+        setState(() {
+          _locked = true;
+          _accessMessage = RoomFeatureService.accessDeniedMessage(
+            _featureLabel,
+          );
+          _loading = false;
+        });
+        return;
+      }
       setState(() {
         _error = 'meal.load_failed'.tr();
         _loading = false;
@@ -272,15 +305,29 @@ class _MealPlannerScreenState extends State<MealPlannerScreen> {
     } catch (e) {
       debugPrint('Gagal menghapus jadwal: $e');
       if (mounted) {
+        final message = RoomFeatureService.isAccessDenied(e)
+            ? RoomFeatureService.accessDeniedMessage(_featureLabel)
+            : 'meal.delete_failed'.tr();
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('meal.delete_failed'.tr())));
+        ).showSnackBar(SnackBar(content: Text(message)));
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_locked) {
+      return FeatureLockedScreen(
+        featureLabel: _featureLabel,
+        roomId: widget.roomId,
+        roomName: widget.roomName,
+        isParent: _isParent,
+        message: _accessMessage,
+        onUnlocked: () => _load(),
+      );
+    }
+
     return Scaffold(
       backgroundColor: offWhite,
       appBar: AppBar(
@@ -294,7 +341,7 @@ class _MealPlannerScreenState extends State<MealPlannerScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Meal Planner',
+              _featureLabel,
               style: GoogleFonts.kanit(
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
@@ -581,7 +628,12 @@ class _MealPlannerScreenState extends State<MealPlannerScreen> {
                               _urlCache[path] ??
                               MealPlanRepository.photoUrl(path),
                           builder: (context, snapshot) {
-                            if (!snapshot.hasData) {
+                            if (snapshot.hasError) {
+                              return _photoPlaceholder();
+                            }
+                            if (snapshot.connectionState !=
+                                    ConnectionState.done ||
+                                !snapshot.hasData) {
                               return Container(
                                 color: cream,
                                 child: const Center(
@@ -842,7 +894,13 @@ class _MealPlanFormScreenState extends State<MealPlanFormScreen> {
       Navigator.pop(context, true);
     } catch (e) {
       debugPrint('Gagal menyimpan jadwal: $e');
-      _showError('meal.save_failed'.tr());
+      _showError(
+        RoomFeatureService.isAccessDenied(e)
+            ? RoomFeatureService.accessDeniedMessage(
+                RoomFeatureCatalog.labelOf(RoomFeatureCatalog.mealPlannerId),
+              )
+            : 'meal.save_failed'.tr(),
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }

@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../services/chat_media.dart';
 import '../services/oneplace_session.dart';
+import '../widgets/chat_header.dart';
 
 class ChatDetailScreen extends StatefulWidget {
   final dynamic roomId;
@@ -802,244 +803,180 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     return Scaffold(
       backgroundColor: cream,
-      body: Stack(
-        children: [
-          // Cream background
-          Container(color: cream),
-
-          // Header
-          SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 24, 16, 0),
-              child: Row(
-                children: [
-                  GestureDetector(
-                    onTap: () => Navigator.pop(context),
-                    child: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: brown,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.chevron_left_rounded,
-                        color: Colors.white,
-                        size: 22,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.grey.shade300,
-                      image: widget.otherUserPhoto != null
-                          ? DecorationImage(
-                              image: NetworkImage(widget.otherUserPhoto!),
-                              fit: BoxFit.cover,
-                            )
-                          : null,
-                    ),
-                    child: widget.otherUserPhoto == null
-                        ? Center(
-                            child: Text(
-                              widget.otherUserName.isNotEmpty
-                                  ? widget.otherUserName[0].toUpperCase()
-                                  : '?',
-                              style: GoogleFonts.kanit(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white,
-                              ),
-                            ),
-                          )
-                        : null,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      widget.otherUserName,
-                      style: GoogleFonts.kanit(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.black87,
-                      ),
-                    ),
-                  ),
-                  const Icon(
-                    Icons.more_vert_rounded,
-                    size: 20,
-                    color: Colors.black54,
-                  ),
-                ],
-              ),
+      resizeToAvoidBottomInset: true,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            ChatHeader(
+              title: widget.otherUserName,
+              subtitle: 'chat.private_chat'.tr(),
+              photoUrl: widget.otherUserPhoto,
+              fallbackInitial: widget.otherUserName.isNotEmpty
+                  ? widget.otherUserName[0].toUpperCase()
+                  : '?',
+              onBack: () => Navigator.pop(context),
             ),
-          ),
-
-          // White container
-          Positioned(
-            top: 100,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.only(
-                  topLeft: Radius.circular(28),
-                  topRight: Radius.circular(28),
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.only(
+                    topLeft: Radius.circular(28),
+                    topRight: Radius.circular(28),
+                  ),
                 ),
-              ),
-              child: Column(
-                children: [
-                  // List pesan
-                  Expanded(
-                    child: _isLoading
-                        ? const Center(child: CircularProgressIndicator())
-                        : _messages.isEmpty
-                        ? Center(
-                            child: Text(
-                              'start_chatting_with'.tr(
-                                namedArgs: {'name': widget.otherUserName},
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    // List pesan
+                    Expanded(
+                      child: _isLoading
+                          ? const Center(child: CircularProgressIndicator())
+                          : _messages.isEmpty
+                          ? Center(
+                              child: Text(
+                                'start_chatting_with'.tr(
+                                  namedArgs: {'name': widget.otherUserName},
+                                ),
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.kanit(
+                                  color: Colors.black38,
+                                  fontSize: 12,
+                                ),
                               ),
-                              textAlign: TextAlign.center,
-                              style: GoogleFonts.kanit(
-                                color: Colors.black38,
-                                fontSize: 12,
-                              ),
-                            ),
-                          )
-                        : ListView.builder(
-                            controller: _scrollController,
-                            padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-                            itemCount: items.length,
-                            itemBuilder: (context, index) {
-                              final item = items[index] as Map<String, dynamic>;
+                            )
+                          : ListView.builder(
+                              controller: _scrollController,
+                              padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+                              itemCount: items.length,
+                              itemBuilder: (context, index) {
+                                final item =
+                                    items[index] as Map<String, dynamic>;
 
-                              if (item['type'] == 'separator') {
-                                return Center(
-                                  child: Container(
-                                    margin: const EdgeInsets.symmetric(
-                                      vertical: 14,
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: brown,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      item['label'] as String,
-                                      style: GoogleFonts.kanit(
-                                        fontSize: 11,
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w500,
+                                if (item['type'] == 'separator') {
+                                  return Center(
+                                    child: Container(
+                                      margin: const EdgeInsets.symmetric(
+                                        vertical: 14,
                                       ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: brown,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        item['label'] as String,
+                                        style: GoogleFonts.kanit(
+                                          fontSize: 11,
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }
+
+                                final msg =
+                                    item['data'] as Map<String, dynamic>;
+                                final isMe = msg['sender_id'] == _myId;
+                                final text = msg['text'] as String? ?? '';
+                                final media = ChatMediaCodec.decode(text);
+                                final createdAt =
+                                    msg['created_at'] as String? ?? '';
+                                final time = _timeLabel(createdAt);
+
+                                return Align(
+                                  alignment: isMe
+                                      ? Alignment.centerRight
+                                      : Alignment.centerLeft,
+                                  child: GestureDetector(
+                                    onLongPress: () => _showMessageActions(msg),
+                                    child: Container(
+                                      margin: const EdgeInsets.only(bottom: 8),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 10,
+                                      ),
+                                      constraints: BoxConstraints(
+                                        maxWidth:
+                                            MediaQuery.of(context).size.width *
+                                            0.68,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isMe
+                                            ? Colors.white
+                                            : bubbleOther,
+                                        borderRadius: BorderRadius.only(
+                                          topLeft: const Radius.circular(18),
+                                          topRight: const Radius.circular(18),
+                                          bottomLeft: Radius.circular(
+                                            isMe ? 18 : 4,
+                                          ),
+                                          bottomRight: Radius.circular(
+                                            isMe ? 4 : 18,
+                                          ),
+                                        ),
+                                        boxShadow: isMe
+                                            ? [
+                                                BoxShadow(
+                                                  color: Colors.black
+                                                      .withOpacity(0.06),
+                                                  blurRadius: 6,
+                                                  offset: const Offset(0, 2),
+                                                ),
+                                              ]
+                                            : null,
+                                      ),
+                                      child: media == null
+                                          ? Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.end,
+                                              children: [
+                                                Flexible(
+                                                  child: Text(
+                                                    text,
+                                                    style: GoogleFonts.kanit(
+                                                      fontSize: 13,
+                                                      color: Colors.black87,
+                                                      height: 1.3,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Text(
+                                                  time,
+                                                  style: GoogleFonts.kanit(
+                                                    fontSize: 9,
+                                                    color: Colors.black38,
+                                                  ),
+                                                ),
+                                              ],
+                                            )
+                                          : ChatMediaView(
+                                              info: media,
+                                              isMe: isMe,
+                                              time: time,
+                                            ),
                                     ),
                                   ),
                                 );
-                              }
+                              },
+                            ),
+                    ),
 
-                              final msg = item['data'] as Map<String, dynamic>;
-                              final isMe = msg['sender_id'] == _myId;
-                              final text = msg['text'] as String? ?? '';
-                              final media = ChatMediaCodec.decode(text);
-                              final createdAt =
-                                  msg['created_at'] as String? ?? '';
-                              final time = _timeLabel(createdAt);
-
-                              return Align(
-                                alignment: isMe
-                                    ? Alignment.centerRight
-                                    : Alignment.centerLeft,
-                                child: GestureDetector(
-                                  onLongPress: () => _showMessageActions(msg),
-                                  child: Container(
-                                    margin: const EdgeInsets.only(bottom: 8),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 10,
-                                    ),
-                                    constraints: BoxConstraints(
-                                      maxWidth:
-                                          MediaQuery.of(context).size.width *
-                                          0.68,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: isMe ? Colors.white : bubbleOther,
-                                      borderRadius: BorderRadius.only(
-                                        topLeft: const Radius.circular(18),
-                                        topRight: const Radius.circular(18),
-                                        bottomLeft: Radius.circular(
-                                          isMe ? 18 : 4,
-                                        ),
-                                        bottomRight: Radius.circular(
-                                          isMe ? 4 : 18,
-                                        ),
-                                      ),
-                                      boxShadow: isMe
-                                          ? [
-                                              BoxShadow(
-                                                color: Colors.black.withOpacity(
-                                                  0.06,
-                                                ),
-                                                blurRadius: 6,
-                                                offset: const Offset(0, 2),
-                                              ),
-                                            ]
-                                          : null,
-                                    ),
-                                    child: media == null
-                                        ? Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.end,
-                                            children: [
-                                              Flexible(
-                                                child: Text(
-                                                  text,
-                                                  style: GoogleFonts.kanit(
-                                                    fontSize: 13,
-                                                    color: Colors.black87,
-                                                    height: 1.3,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Text(
-                                                time,
-                                                style: GoogleFonts.kanit(
-                                                  fontSize: 9,
-                                                  color: Colors.black38,
-                                                ),
-                                              ),
-                                            ],
-                                          )
-                                        : ChatMediaView(
-                                            info: media,
-                                            isMe: isMe,
-                                            time: time,
-                                          ),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                  ),
-
-                  // Input bar
-                  SafeArea(top: false, child: _buildComposer()),
-                ],
+                    // Input bar
+                    SafeArea(top: false, child: _buildComposer()),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

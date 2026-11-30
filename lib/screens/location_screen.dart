@@ -10,9 +10,12 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../services/character_avatar_resolver.dart';
 import '../services/character_catalog.dart';
 import '../services/oneplace_session.dart';
 import '../services/premium_gate.dart';
+import '../services/room_feature_catalog.dart';
+import '../services/room_feature_service.dart';
 import '../widgets/character_avatar.dart';
 
 class LocationScreen extends StatefulWidget {
@@ -51,6 +54,7 @@ class _LocationScreenState extends State<LocationScreen> {
   @override
   void initState() {
     super.initState();
+    unawaited(_loadCharacterCatalog());
     _init();
     // Refresh posisi sendiri + posisi keluarga tiap 20 detik biar
     // kelihatan "live" selama halaman ini kebuka.
@@ -67,7 +71,11 @@ class _LocationScreenState extends State<LocationScreen> {
   }
 
   Future<void> _checkPremium() async {
-    final premium = await OnePlaceSession.isRoomPremium(widget.roomId);
+    await RoomFeatureService.refresh(widget.roomId);
+    final premium = RoomFeatureService.isOpenCached(
+      widget.roomId,
+      RoomFeatureCatalog.locationId,
+    );
     if (!mounted) return;
     if (!premium) {
       if (!_isLocked) {
@@ -96,7 +104,11 @@ class _LocationScreenState extends State<LocationScreen> {
 
     _myUserId = user.id;
     final isParent = await OnePlaceSession.isParent(widget.roomId, user.id);
-    final premium = await OnePlaceSession.isRoomPremium(widget.roomId);
+    await RoomFeatureService.refresh(widget.roomId);
+    final premium = RoomFeatureService.isOpenCached(
+      widget.roomId,
+      RoomFeatureCatalog.locationId,
+    );
     if (!mounted) return;
     if (!premium) {
       _isParent = isParent;
@@ -277,6 +289,114 @@ class _LocationScreenState extends State<LocationScreen> {
     }
   }
 
+  Future<void> _loadCharacterCatalog() async {
+    try {
+      final catalog = await CharacterCatalog.load();
+      if (!mounted) return;
+      setState(() => _characterCatalog = catalog);
+    } catch (error) {
+      debugPrint('Gagal memuat katalog karakter lokasi: $error');
+    }
+  }
+
+  CharacterAvatarSource _sourceFor(Map<String, dynamic> member) {
+    return CharacterAvatarSource.resolve(
+      rawPakaian: member['pakaian'] as String?,
+      photoUrl: member['photo_url'] as String?,
+      catalog: _characterCatalog,
+    );
+  }
+
+  Widget _markerAvatar(
+    Map<String, dynamic> member,
+    String? avatarUrl,
+    bool isMe,
+  ) {
+    final source = _sourceFor(member);
+    final catalog = _characterCatalog;
+    final look = source.look;
+    if (look != null && catalog != null) {
+      return ClipOval(
+        child: CharacterAvatar(
+          baseId: look.base,
+          equippedItems: look.items,
+          catalog: catalog,
+          size: 42,
+        ),
+      );
+    }
+    final url = source.url ?? avatarUrl;
+    return ClipOval(
+      child: url != null
+          ? Image.network(
+              url,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) => Container(
+                color: isMe ? Colors.blueAccent : brown,
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.person_rounded,
+                  size: 16,
+                  color: Colors.white,
+                ),
+              ),
+            )
+          : Container(
+              color: isMe ? Colors.blueAccent : brown,
+              alignment: Alignment.center,
+              child: Icon(Icons.person_rounded, size: 16, color: Colors.white),
+            ),
+    );
+  }
+
+  Widget _memberCardAvatar(
+    Map<String, dynamic> member,
+    String? avatarUrl,
+    String name,
+  ) {
+    final source = _sourceFor(member);
+    final catalog = _characterCatalog;
+    final look = source.look;
+    if (look != null && catalog != null) {
+      return ClipOval(
+        child: CharacterAvatar(
+          baseId: look.base,
+          equippedItems: look.items,
+          catalog: catalog,
+          size: 64,
+        ),
+      );
+    }
+    final url = source.url ?? avatarUrl;
+    return ClipOval(
+      child: url != null
+          ? Image.network(
+              url,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) => Center(
+                child: Text(
+                  name.isNotEmpty ? name[0].toUpperCase() : '?',
+                  style: GoogleFonts.kanit(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                    color: brown,
+                  ),
+                ),
+              ),
+            )
+          : Center(
+              child: Text(
+                name.isNotEmpty ? name[0].toUpperCase() : '?',
+                style: GoogleFonts.kanit(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: brown,
+                ),
+              ),
+            ),
+    );
+  }
+
   // ============================================================
   // Tentuin URL gambar yang mau ditampilin buat satu member:
   // 1) karakter (kolom 'pakaian' di tabel karakter) kalau ada isinya
@@ -285,13 +405,7 @@ class _LocationScreenState extends State<LocationScreen> {
   //    ke inisial huruf nama.
   // ============================================================
   String? _avatarUrlFor(Map<String, dynamic> member) {
-    final pakaian = member['pakaian'] as String?;
-    if (pakaian != null && pakaian.trim().isNotEmpty) return pakaian;
-
-    final photoUrl = member['photo_url'] as String?;
-    if (photoUrl != null && photoUrl.trim().isNotEmpty) return photoUrl;
-
-    return null;
+    return _sourceFor(member).url;
   }
 
   double? _distanceToMe(Map<String, dynamic> member) {
@@ -401,32 +515,7 @@ class _LocationScreenState extends State<LocationScreen> {
                       ),
                     ],
                   ),
-                  child: ClipOval(
-                    child: avatarUrl != null
-                        ? Image.network(
-                            avatarUrl,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) =>
-                                Container(
-                                  color: isMe ? Colors.blueAccent : brown,
-                                  alignment: Alignment.center,
-                                  child: Icon(
-                                    Icons.person_rounded,
-                                    size: 16,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                          )
-                        : Container(
-                            color: isMe ? Colors.blueAccent : brown,
-                            alignment: Alignment.center,
-                            child: Icon(
-                              Icons.person_rounded,
-                              size: 16,
-                              color: Colors.white,
-                            ),
-                          ),
-                  ),
+                  child: _markerAvatar(member, avatarUrl, isMe),
                 ),
                 Container(
                   margin: const EdgeInsets.only(top: 2),
@@ -883,33 +972,7 @@ class _LocationScreenState extends State<LocationScreen> {
               ),
             ],
           ),
-          child: ClipOval(
-            child: avatarUrl != null
-                ? Image.network(
-                    avatarUrl,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => Center(
-                      child: Text(
-                        name.isNotEmpty ? name[0].toUpperCase() : '?',
-                        style: GoogleFonts.kanit(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w700,
-                          color: brown,
-                        ),
-                      ),
-                    ),
-                  )
-                : Center(
-                    child: Text(
-                      name.isNotEmpty ? name[0].toUpperCase() : '?',
-                      style: GoogleFonts.kanit(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w700,
-                        color: brown,
-                      ),
-                    ),
-                  ),
-          ),
+          child: _memberCardAvatar(member, avatarUrl, name),
         ),
         const SizedBox(width: 16),
         Expanded(

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'character_avatar_resolver.dart';
 import 'character_catalog.dart';
 
 class CharacterService {
@@ -11,8 +12,25 @@ class CharacterService {
   SupabaseClient get _client => Supabase.instance.client;
 
   Future<CharacterLook> loadLook(CharacterCatalog catalog) async {
+    final source = await loadAvatarSource(
+      photoUrl: null,
+      catalog: catalog,
+    );
+    return source.look ?? catalog.defaultLook();
+  }
+
+  Future<CharacterAvatarSource> loadAvatarSource({
+    required String? photoUrl,
+    required CharacterCatalog catalog,
+  }) async {
     final user = _client.auth.currentUser;
-    if (user == null) return catalog.defaultLook();
+    if (user == null) {
+      return CharacterAvatarSource.resolve(
+        rawPakaian: null,
+        photoUrl: photoUrl,
+        catalog: catalog,
+      );
+    }
 
     try {
       final rows = await _client
@@ -20,12 +38,19 @@ class CharacterService {
           .select('pakaian')
           .eq('id_user', user.id)
           .limit(1);
-      if (rows.isEmpty) return catalog.defaultLook();
-      final raw = rows.first['pakaian'] as String?;
-      return CharacterLook.tryParse(raw, catalog) ?? catalog.defaultLook();
+      final raw = rows.isEmpty ? null : rows.first['pakaian'] as String?;
+      return CharacterAvatarSource.resolve(
+        rawPakaian: raw,
+        photoUrl: photoUrl,
+        catalog: catalog,
+      );
     } catch (error) {
       debugPrint('Gagal memuat karakter: $error');
-      return catalog.defaultLook();
+      return CharacterAvatarSource.resolve(
+        rawPakaian: null,
+        photoUrl: photoUrl,
+        catalog: catalog,
+      );
     }
   }
 

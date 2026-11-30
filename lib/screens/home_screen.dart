@@ -1,6 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../services/character_avatar_resolver.dart';
+import '../services/character_catalog.dart';
+import '../services/character_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/character_avatar.dart';
+import '../widgets/feature_locked_screen.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -25,6 +32,7 @@ import 'meal_planner_screen.dart';
 import '../services/oneplace_session.dart';
 import '../services/premium_gate.dart';
 import '../services/room_feature_catalog.dart';
+import '../services/room_feature_service.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -57,13 +65,33 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool _loadingRoom = true;
   bool _parentInRoom = false;
-  bool _isPremium = false;
+  Set<String> _openFeatureKeys = <String>{};
   String? _selectedFeatureId = RoomFeatureCatalog.groupChatId;
+  CharacterCatalog? _characterCatalog;
+  CharacterAvatarSource? _avatarSource;
 
   @override
   void initState() {
     super.initState();
     _fetchRoomId();
+    unawaited(_loadMyAvatar());
+  }
+
+  Future<void> _loadMyAvatar() async {
+    try {
+      final catalog = await CharacterCatalog.load();
+      final source = await CharacterService.instance.loadAvatarSource(
+        photoUrl: _userPhotoUrl,
+        catalog: catalog,
+      );
+      if (!mounted) return;
+      setState(() {
+        _characterCatalog = catalog;
+        _avatarSource = source;
+      });
+    } catch (error) {
+      debugPrint('Gagal memuat avatar karakter Home: $error');
+    }
   }
 
   String get _userName {
@@ -75,6 +103,35 @@ class _HomeScreenState extends State<HomeScreen> {
   String? get _userPhotoUrl {
     final user = Supabase.instance.client.auth.currentUser;
     return user?.userMetadata?['photo_url'] as String?;
+  }
+
+  Widget _myAvatarWidget() {
+    final source = _avatarSource;
+    final catalog = _characterCatalog;
+    final look = source?.look;
+    if (look != null && catalog != null) {
+      return CharacterAvatar(
+        baseId: look.base,
+        equippedItems: look.items,
+        catalog: catalog,
+        size: 40,
+      );
+    }
+
+    final url = source?.url ?? _userPhotoUrl;
+    return url != null
+        ? Image.network(
+            url,
+            fit: BoxFit.cover,
+            errorBuilder: (context, error, stackTrace) => Container(
+              color: lightCream,
+              child: Icon(Icons.person, color: primaryBrown, size: 20),
+            ),
+          )
+        : Container(
+            color: lightCream,
+            child: Icon(Icons.person, color: primaryBrown, size: 20),
+          );
   }
 
   bool get _isParent => _parentInRoom;
@@ -117,11 +174,67 @@ class _HomeScreenState extends State<HomeScreen> {
     _memberNames = {};
     _memberPhotos = {};
     _latestNotes = [];
-    _isPremium = false;
+    _openFeatureKeys = <String>{};
     _parentInRoom = false;
     _loadingRoom = false;
   }
 
+  static const Duration _roomQueryTimeout = Duration(seconds: 15);
+
+  Future<T> _timedQuery<T>(String label, Future<T> future) async {
+    final sw = Stopwatch()..start();
+    try {
+      final result = await future.timeout(_roomQueryTimeout);
+      debugPrint('TIMING _fetchRoomId [$label]: ${sw.elapsedMilliseconds} ms');
+      return result;
+    } catch (e) {
+      debugPrint(
+        'TIMING _fetchRoomId [$label] gagal (${sw.elapsedMilliseconds} ms): $e',
+      );
+      rethrow;
+    }
+  }
+
+  bool _isTimeoutError(Object error) {
+    if (error is TimeoutException) return true;
+    if (error is ParallelWaitError) {
+      return error.errors.toString().contains('TimeoutException');
+    }
+    return false;
+  }
+
+  void _showRoomLoadError(String message) {
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      if (messenger == null) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(message),
+            duration: const Duration(seconds: 6),
+            action: SnackBarAction(
+              label: 'Coba lagi',
+              onPressed: _fetchRoomId,
+            ),
+          ),
+        );
+    });
+  }
+
+  Future<T> _timed<T>(String label, Future<T> f) async {
+    final sw = Stopwatch()..start();
+    try {
+      final r = await f.timeout(const Duration(seconds: 15));
+      debugPrint('TIMING $label OK: ${sw.elapsedMilliseconds} ms');
+      return r;
+    } catch (e) {
+      debugPrint('TIMING $label GAGAL setelah ${sw.elapsedMilliseconds} ms: $e');
+      rethrow;
+    }
+  }
   Future<void> _fetchRoomId() async {
     final supabase = Supabase.instance.client;
     final user = supabase.auth.currentUser;
@@ -130,6 +243,8 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) setState(_clearRoomState);
       return;
     }
+
+    final totalSw = Stopwatch()..start();
 
     try {
       final role = user.userMetadata?['role'] as String? ?? 'child';
@@ -141,11 +256,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
       dynamic roomId;
 
+      final lookupSw = Stopwatch()..start();
       for (final table in tableOrder) {
-        final rows = await supabase
-            .from(table)
-            .select('id_room')
-            .eq('id_user', user.id);
+        final rows = await _timedQuery(
+          'cari_room_$table',
+          supabase.from(table).select('id_room').eq('id_user', user.id),
+        );
 
         for (final row in List<Map<String, dynamic>>.from(rows)) {
           if (row['id_room'] != null) {
@@ -156,35 +272,69 @@ class _HomeScreenState extends State<HomeScreen> {
 
         if (roomId != null) break;
       }
+      lookupSw.stop();
+      debugPrint(
+        'TIMING _fetchRoomId setelah cari room: ${lookupSw.elapsedMilliseconds} ms',
+      );
 
       if (roomId == null) {
         if (mounted) setState(_clearRoomState);
         return;
       }
 
-      final parentInRoom = await OnePlaceSession.isParent(roomId, user.id);
-      final room = await supabase
-          .from('family_room')
-          .select()
-          .eq('id_room', roomId)
-          .maybeSingle();
+      final parallelSw = Stopwatch()..start();
+      final (
+        parentInRoom,
+        room,
+        memberCount,
+        parentsInRoom,
+        childInRoom,
+        openFeatureKeys,
+      ) = await (
+        _timedQuery(
+          'isParent',
+          _timed('isParent', OnePlaceSession.isParent(roomId, user.id)),
+        ),
+        _timedQuery(
+          'family_room',
+          _timed('family_room', supabase
+              .from('family_room')
+              .select()
+              .eq('id_room', roomId)
+              .maybeSingle()),
+        ),
+        _timedQuery(
+          'memberCount',
+          _timed('memberCount', OnePlaceSession.memberCount(roomId)),
+        ),
+        _timedQuery(
+          'parents',
+          _timed('parents', supabase
+              .from('parents')
+              .select('id_user, nama, photo_url')
+              .eq('id_room', roomId)),
+        ),
+        _timedQuery(
+          'child',
+          _timed('child', supabase
+              .from('child')
+              .select('id_user, nama, photo_url')
+              .eq('id_room', roomId)),
+        ),
+        _timedQuery(
+          'RoomFeatureService.refresh',
+          _timed('featureRefresh', RoomFeatureService.refresh(roomId)),
+        ),
+      ).wait;
+      parallelSw.stop();
+      debugPrint(
+        'TIMING _fetchRoomId setelah semua query: ${parallelSw.elapsedMilliseconds} ms',
+      );
 
       if (room == null) {
         if (mounted) setState(_clearRoomState);
         return;
       }
-
-      final memberCount = await OnePlaceSession.memberCount(roomId);
-
-      final parentsInRoom = await supabase
-          .from('parents')
-          .select('id_user, nama, photo_url')
-          .eq('id_room', roomId);
-
-      final childInRoom = await supabase
-          .from('child')
-          .select('id_user, nama, photo_url')
-          .eq('id_room', roomId);
 
       final memberNames = <String, String>{};
       final memberPhotos = <String, String?>{};
@@ -202,8 +352,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final features = RoomFeatureCatalog.normalizeIds(room['features']);
 
-      final isPremium = OnePlaceSession.premiumAktifFromRow(room);
-
       if (!mounted) return;
 
       setState(() {
@@ -220,14 +368,29 @@ class _HomeScreenState extends State<HomeScreen> {
         _memberNames = memberNames;
         _memberPhotos = memberPhotos;
         _parentInRoom = parentInRoom;
-        _isPremium = isPremium;
+        _openFeatureKeys = openFeatureKeys;
         _loadingRoom = false;
       });
 
+      totalSw.stop();
+      debugPrint(
+        'TIMING _fetchRoomId total selesai: ${totalSw.elapsedMilliseconds} ms',
+      );
+
       _fetchLatestNotes(roomId);
     } catch (e) {
-      debugPrint('Gagal load data room Home: $e');
-      if (mounted) setState(_clearRoomState);
+      totalSw.stop();
+      debugPrint(
+        'Gagal load data room Home (${totalSw.elapsedMilliseconds} ms): $e',
+      );
+      if (!mounted) return;
+      setState(() {
+        _loadingRoom = false;
+      });
+      final message = _isTimeoutError(e)
+          ? 'Koneksi timeout saat memuat ruang. Periksa internet atau coba lagi.'
+          : 'Gagal memuat data ruang. Silakan coba lagi.';
+      _showRoomLoadError(message);
     }
   }
 
@@ -441,6 +604,24 @@ class _HomeScreenState extends State<HomeScreen> {
     _fetchRoomId();
   }
 
+  Future<void> _showLockedFeature(
+    BuildContext context,
+    String featureId,
+  ) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FeatureLockedScreen(
+          featureLabel: _featureTitle(featureId),
+          roomId: _roomId,
+          roomName: _roomName,
+          isParent: _isParent,
+          onUnlocked: () => unawaited(_fetchRoomId()),
+        ),
+      ),
+    );
+  }
+
   Future<void> _handleFeatureTap(BuildContext context, String featureId) async {
     if (!RoomFeatureCatalog.canView(featureId, isParent: _isParent) ||
         !RoomFeatureCatalog.canUse(featureId, isParent: _isParent)) {
@@ -487,7 +668,11 @@ class _HomeScreenState extends State<HomeScreen> {
         break;
 
       case RoomFeatureCatalog.locationId:
-        final premium = await OnePlaceSession.isRoomPremium(_roomId);
+        final premium = await RoomFeatureService.isOpen(
+          _roomId,
+          RoomFeatureCatalog.locationId,
+        );
+        if (!context.mounted) return;
         if (!premium) {
           await showPremiumRequiredDialog(
             context,
@@ -499,10 +684,11 @@ class _HomeScreenState extends State<HomeScreen> {
           await _fetchRoomId();
           break;
         }
-        Navigator.push(
+        await Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => LocationScreen(roomId: _roomId)),
         );
+        if (mounted) await _fetchRoomId();
         break;
 
       case RoomFeatureCatalog.recipesId:
@@ -516,7 +702,16 @@ class _HomeScreenState extends State<HomeScreen> {
         break;
 
       case RoomFeatureCatalog.mealPlannerId:
-        Navigator.push(
+        final mealOpen = await RoomFeatureService.isOpen(
+          _roomId,
+          RoomFeatureCatalog.mealPlannerId,
+        );
+        if (!context.mounted) return;
+        if (!mealOpen) {
+          await _showLockedFeature(context, featureId);
+          break;
+        }
+        await Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => MealPlannerScreen(
@@ -525,6 +720,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         );
+        if (mounted) await _fetchRoomId();
         break;
 
       case RoomFeatureCatalog.emergencyId:
@@ -535,10 +731,14 @@ class _HomeScreenState extends State<HomeScreen> {
         break;
 
       case RoomFeatureCatalog.activityReportId:
-        Navigator.push(
+        await Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => const ActivityReportScreen()),
+          MaterialPageRoute(
+            builder: (_) =>
+                ActivityReportScreen(roomId: _roomId, roomName: _roomName),
+          ),
         );
+        if (mounted) await _fetchRoomId();
         break;
 
       case RoomFeatureCatalog.calendarId:
@@ -549,19 +749,47 @@ class _HomeScreenState extends State<HomeScreen> {
         break;
 
       case RoomFeatureCatalog.galleryId:
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => GalleryScreen(roomId: _roomId)),
+        final galleryOpen = await RoomFeatureService.isOpen(
+          _roomId,
+          RoomFeatureCatalog.galleryId,
         );
+        if (!context.mounted) return;
+        if (!galleryOpen) {
+          await _showLockedFeature(context, featureId);
+          break;
+        }
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => GalleryScreen(roomId: _roomId, roomName: _roomName),
+          ),
+        );
+        if (mounted) await _fetchRoomId();
         break;
 
       case RoomFeatureCatalog.characterId:
-        Navigator.push(
+        final characterOpen = await RoomFeatureService.isOpen(
+          _roomId,
+          RoomFeatureCatalog.characterId,
+        );
+        if (!context.mounted) return;
+        if (!characterOpen) {
+          await showPremiumRequiredDialog(
+            context,
+            roomId: _roomId,
+            roomName: _roomName,
+            isParent: _isParent,
+          );
+          await _fetchRoomId();
+          break;
+        }
+        await Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => CharacterCustomizationScreen(roomId: _roomId),
           ),
         );
+        if (mounted) await _fetchRoomId();
         break;
     }
   }
@@ -650,13 +878,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ),
                                   const SizedBox(width: 8),
                                   GestureDetector(
-                                    onTap: () {
-                                      Navigator.push(
+                                    onTap: () async {
+                                      await Navigator.push(
                                         context,
                                         MaterialPageRoute(
                                           builder: (_) => const ProfileScreen(),
                                         ),
                                       );
+                                      if (mounted) await _fetchRoomId();
                                     },
                                     child: Container(
                                       width: 40,
@@ -668,36 +897,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                           width: 1.5,
                                         ),
                                       ),
-                                      child: ClipOval(
-                                        child: _userPhotoUrl != null
-                                            ? Image.network(
-                                                _userPhotoUrl!,
-                                                fit: BoxFit.cover,
-                                                errorBuilder:
-                                                    (
-                                                      context,
-                                                      error,
-                                                      stackTrace,
-                                                    ) {
-                                                      return Container(
-                                                        color: lightCream,
-                                                        child: Icon(
-                                                          Icons.person,
-                                                          color: primaryBrown,
-                                                          size: 20,
-                                                        ),
-                                                      );
-                                                    },
-                                              )
-                                            : Container(
-                                                color: lightCream,
-                                                child: Icon(
-                                                  Icons.person,
-                                                  color: primaryBrown,
-                                                  size: 20,
-                                                ),
-                                              ),
-                                      ),
+                                      child: ClipOval(child: _myAvatarWidget()),
                                     ),
                                   ),
                                 ],
@@ -823,8 +1023,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                       )
                                       .where(
                                         (feature) =>
-                                            !feature.requiresPremium ||
-                                            _isPremium,
+                                            RoomFeatureCatalog.isFeatureOpen(
+                                              feature,
+                                              _openFeatureKeys,
+                                            ),
                                       )
                                       .map(
                                         (feature) => _featureItem(

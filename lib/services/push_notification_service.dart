@@ -283,7 +283,6 @@ class PushNotificationService {
 
   Future<void> _handleForegroundMessage(RemoteMessage message) async {
     notificationsChanged.value++;
-    if (message.data['type'] != 'emergency') return;
 
     try {
       await _localNotifications.show(

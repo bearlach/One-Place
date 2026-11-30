@@ -10,7 +10,9 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class CharacterCustomizationScreen extends StatefulWidget {
-  const CharacterCustomizationScreen({super.key});
+  const CharacterCustomizationScreen({super.key, this.roomId});
+
+  final dynamic roomId;
 
   @override
   State<CharacterCustomizationScreen> createState() =>
@@ -26,7 +28,6 @@ class _CharacterCustomizationScreenState
   );
   bool _isLoading = true;
   bool _isSaving = false;
-  bool _dirty = false;
   String _tab = 'top';
 
   @override
@@ -91,7 +92,6 @@ class _CharacterCustomizationScreenState
   void _selectBase(CharacterBase base) {
     setState(() {
       _look = _look.withBase(base.id);
-      _dirty = true;
     });
   }
 
@@ -100,7 +100,6 @@ class _CharacterCustomizationScreenState
     if (catalog == null) return;
     setState(() {
       _look = _look.toggled(catalog, item);
-      _dirty = true;
     });
   }
 
@@ -112,7 +111,6 @@ class _CharacterCustomizationScreenState
     if (!mounted) return;
     setState(() {
       _isSaving = false;
-      if (ok) _dirty = false;
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -132,10 +130,7 @@ class _CharacterCustomizationScreenState
     if (!mounted) return;
     setState(() {
       _isSaving = false;
-      if (ok) {
-        _look = defaultLook;
-        _dirty = false;
-      }
+      if (ok) _look = defaultLook;
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -179,7 +174,7 @@ class _CharacterCustomizationScreenState
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  const CircularProgressIndicator(color: AppColors.brown),
+                  CircularProgressIndicator(color: AppColors.brown),
                   const SizedBox(height: 12),
                   Text(
                     'character.loading'.tr(),
@@ -438,7 +433,7 @@ class _CharacterCustomizationScreenState
           children: <Widget>[
             Center(child: preview),
             if (selected)
-              const Positioned(
+              Positioned(
                 top: 4,
                 right: 4,
                 child: Icon(

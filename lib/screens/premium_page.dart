@@ -5,6 +5,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/oneplace_session.dart';
 import '../services/payment_service.dart';
+import '../services/room_feature_service.dart';
 import '../theme/app_theme.dart';
 
 String _statusLabelKey(String? status) {
@@ -223,6 +224,7 @@ class _PremiumPageState extends State<PremiumPage> {
     );
 
     if (!mounted) return;
+    if (aktif) await RoomFeatureService.refreshAfterPayment(roomId);
     setState(() {
       _isCheckingStatus = false;
       _status = aktif
@@ -357,6 +359,7 @@ class _PremiumPageState extends State<PremiumPage> {
         const SizedBox(height: 10),
         ..._plans.map((plan) {
           final isSelected = _selectedPlan?.code == plan.code;
+          final highlightFamily = plan.highlightsFamily;
 
           return GestureDetector(
             onTap: () => setState(() => _selectedPlan = plan),
@@ -367,8 +370,12 @@ class _PremiumPageState extends State<PremiumPage> {
                 color: isSelected ? AppColors.cream : AppColors.surface,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: isSelected ? AppColors.brown : AppColors.divider,
-                  width: isSelected ? 1.5 : 1,
+                  color: highlightFamily
+                      ? AppColors.accent
+                      : isSelected
+                      ? AppColors.brown
+                      : AppColors.divider,
+                  width: highlightFamily || isSelected ? 1.5 : 1,
                 ),
               ),
               child: Column(
@@ -421,32 +428,68 @@ class _PremiumPageState extends State<PremiumPage> {
                       ),
                     ],
                   ),
+                  if (highlightFamily) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'premium.family_highlight'.tr(),
+                        style: GoogleFonts.kanit(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.brown,
+                        ),
+                      ),
+                    ),
+                  ],
                   if (plan.fitur.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 6,
                       runSpacing: 4,
-                      children: plan.fitur
-                          .map(
-                            (feature) => Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.grey.shade100,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                feature,
-                                style: GoogleFonts.kanit(
-                                  fontSize: 9,
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
+                      children: plan.fitur.map((feature) {
+                        final isFamilyFeature = plan.isFamilyDiffFeature(
+                          feature,
+                        );
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isFamilyFeature
+                                ? Colors.amber.shade50
+                                : Colors.grey.shade100,
+                            borderRadius: BorderRadius.circular(8),
+                            border: isFamilyFeature
+                                ? Border.all(
+                                    color: AppColors.accent.withValues(
+                                      alpha: 0.45,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          child: Text(
+                            plan.displayFeature(feature),
+                            style: GoogleFonts.kanit(
+                              fontSize: 9,
+                              fontWeight: isFamilyFeature
+                                  ? FontWeight.w700
+                                  : FontWeight.w400,
+                              color: isFamilyFeature
+                                  ? AppColors.brown
+                                  : AppColors.textSecondary,
                             ),
-                          )
-                          .toList(),
+                          ),
+                        );
+                      }).toList(),
                     ),
                   ],
                 ],

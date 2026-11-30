@@ -7,12 +7,20 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../services/oneplace_session.dart';
+import '../services/room_feature_catalog.dart';
+import '../services/room_feature_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/feature_locked_screen.dart';
 
 class GalleryScreen extends StatefulWidget {
-  const GalleryScreen({super.key, required this.roomId});
+  const GalleryScreen({
+    super.key,
+    required this.roomId,
+    this.roomName = 'Family Room',
+  });
 
   final dynamic roomId;
+  final String roomName;
 
   @override
   State<GalleryScreen> createState() => _GalleryScreenState();
@@ -33,9 +41,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
   bool _loading = true;
   bool _uploading = false;
   bool _isParent = false;
+  bool _locked = false;
   String? _error;
+  String? _accessMessage;
 
   String? get _myUserId => Supabase.instance.client.auth.currentUser?.id;
+  String get _featureLabel =>
+      RoomFeatureCatalog.labelOf(RoomFeatureCatalog.galleryId);
 
   Color get brown => AppColors.brown;
   Color get teal => AppColors.teal;
@@ -63,9 +75,26 @@ class _GalleryScreenState extends State<GalleryScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _accessMessage = null;
     });
 
     try {
+      final isParent = await OnePlaceSession.isParent(widget.roomId);
+      await RoomFeatureService.refresh(widget.roomId);
+      if (!mounted) return;
+      setState(() => _isParent = isParent);
+
+      if (!RoomFeatureService.isOpenCached(
+        widget.roomId,
+        RoomFeatureCatalog.galleryId,
+      )) {
+        setState(() {
+          _locked = true;
+          _loading = false;
+        });
+        return;
+      }
+
       final client = Supabase.instance.client;
       final rows = await client
           .from('room_gallery')
@@ -79,11 +108,22 @@ class _GalleryScreenState extends State<GalleryScreen> {
       setState(() {
         _photos = List<Map<String, dynamic>>.from(rows);
         _memberNames = names;
+        _locked = false;
         _loading = false;
       });
     } catch (e) {
       debugPrint('Gagal memuat galeri: $e');
       if (!mounted) return;
+      if (RoomFeatureService.isAccessDenied(e)) {
+        setState(() {
+          _locked = true;
+          _accessMessage = RoomFeatureService.accessDeniedMessage(
+            _featureLabel,
+          );
+          _loading = false;
+        });
+        return;
+      }
       setState(() {
         _error = 'gallery_load_failed'.tr(args: ['error.generic'.tr()]);
         _loading = false;
@@ -247,7 +287,11 @@ class _GalleryScreenState extends State<GalleryScreen> {
       }
     } catch (e) {
       debugPrint('Gagal mengunggah foto: $e');
-      _showMessage('gallery_upload_failed'.tr(args: ['error.generic'.tr()]));
+      _showMessage(
+        RoomFeatureService.isAccessDenied(e)
+            ? RoomFeatureService.accessDeniedMessage(_featureLabel)
+            : 'gallery_upload_failed'.tr(args: ['error.generic'.tr()]),
+      );
     } finally {
       if (mounted) setState(() => _uploading = false);
     }
@@ -345,7 +389,11 @@ class _GalleryScreenState extends State<GalleryScreen> {
       _showMessage('gallery_deleted'.tr());
     } catch (e) {
       debugPrint('Gagal menghapus foto galeri: $e');
-      _showMessage('gallery_delete_failed'.tr(args: ['error.generic'.tr()]));
+      _showMessage(
+        RoomFeatureService.isAccessDenied(e)
+            ? RoomFeatureService.accessDeniedMessage(_featureLabel)
+            : 'gallery_delete_failed'.tr(args: ['error.generic'.tr()]),
+      );
     }
   }
 
@@ -379,7 +427,11 @@ class _GalleryScreenState extends State<GalleryScreen> {
       );
     } catch (e) {
       debugPrint('Gagal memuat foto galeri: $e');
-      _showMessage('gallery_load_failed'.tr(args: ['error.generic'.tr()]));
+      _showMessage(
+        RoomFeatureService.isAccessDenied(e)
+            ? RoomFeatureService.accessDeniedMessage(_featureLabel)
+            : 'gallery_load_failed'.tr(args: ['error.generic'.tr()]),
+      );
     }
   }
 
@@ -400,6 +452,17 @@ class _GalleryScreenState extends State<GalleryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_locked) {
+      return FeatureLockedScreen(
+        featureLabel: _featureLabel,
+        roomId: widget.roomId,
+        roomName: widget.roomName,
+        isParent: _isParent,
+        message: _accessMessage,
+        onUnlocked: () => _loadPhotos(),
+      );
+    }
+
     return Scaffold(
       backgroundColor: AppColors.offWhite,
       appBar: AppBar(

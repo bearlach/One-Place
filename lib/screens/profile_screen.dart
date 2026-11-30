@@ -1,7 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../services/character_avatar_resolver.dart';
+import '../services/character_catalog.dart';
+import '../services/character_service.dart';
 import '../services/push_notification_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/character_avatar.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -23,6 +29,63 @@ class _ProfileScreenState extends State<ProfileScreen> {
   static Color get cream => AppColors.cream;
   static Color get offWhite => AppColors.offWhite;
 
+  CharacterCatalog? _characterCatalog;
+  CharacterAvatarSource? _avatarSource;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadMyAvatar());
+  }
+
+  String? get _currentPhotoUrl {
+    final user = Supabase.instance.client.auth.currentUser;
+    return user?.userMetadata?['photo_url'] as String?;
+  }
+
+  Future<void> _loadMyAvatar() async {
+    try {
+      final catalog = await CharacterCatalog.load();
+      final source = await CharacterService.instance.loadAvatarSource(
+        photoUrl: _currentPhotoUrl,
+        catalog: catalog,
+      );
+      if (!mounted) return;
+      setState(() {
+        _characterCatalog = catalog;
+        _avatarSource = source;
+      });
+    } catch (error) {
+      debugPrint('Gagal memuat avatar karakter Profil: $error');
+    }
+  }
+
+  Widget _myAvatarWidget() {
+    final source = _avatarSource;
+    final catalog = _characterCatalog;
+    final look = source?.look;
+    if (look != null && catalog != null) {
+      return CharacterAvatar(
+        baseId: look.base,
+        equippedItems: look.items,
+        catalog: catalog,
+        size: 80,
+      );
+    }
+
+    final url = source?.url ?? _currentPhotoUrl;
+    return url != null
+        ? Image.network(url, fit: BoxFit.cover)
+        : Container(
+            color: AppColors.header,
+            child: Icon(
+              Icons.person_rounded,
+              size: 40,
+              color: brown,
+            ),
+          );
+  }
+
   String _roleKey(String rawRole) =>
       rawRole == 'child' ? 'profile.role_child' : 'profile.role_parent';
 
@@ -34,6 +97,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     if (result == true && mounted) {
       setState(() {}); // refresh biar data terbaru (nama/foto) ke-load
+      unawaited(_loadMyAvatar());
     }
   }
 
@@ -44,14 +108,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     String name = '';
     String role = '';
-    String? photoUrl;
 
     if (isLoggedIn) {
       final metadata = user.userMetadata;
       name = metadata?['name'] as String? ?? 'profile.default_name'.tr();
       final rawRole = metadata?['role'] as String? ?? 'child';
       role = _roleKey(rawRole);
-      photoUrl = metadata?['photo_url'] as String?;
     }
 
     return Scaffold(
@@ -89,16 +151,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ],
                       ),
                       child: ClipOval(
-                        child: photoUrl != null
-                            ? Image.network(photoUrl, fit: BoxFit.cover)
-                            : Container(
-                                color: AppColors.header,
-                                child: Icon(
-                                  Icons.person_rounded,
-                                  size: 40,
-                                  color: brown,
-                                ),
-                              ),
+                        child: _myAvatarWidget(),
                       ),
                     ),
                   ],

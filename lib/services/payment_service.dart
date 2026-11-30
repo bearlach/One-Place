@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'oneplace_session.dart';
+import 'room_feature_catalog.dart';
 
 SupabaseClient get _supabase => Supabase.instance.client;
 
@@ -15,6 +16,7 @@ class PremiumPlan {
   final int price;
   final int durationMonths;
   final List<String> fitur;
+  final List<String> featureKeys;
 
   const PremiumPlan({
     required this.code,
@@ -23,6 +25,7 @@ class PremiumPlan {
     required this.price,
     required this.durationMonths,
     this.fitur = const [],
+    this.featureKeys = const [],
   });
 
   factory PremiumPlan.fromRow(Map<String, dynamic> row) {
@@ -34,6 +37,7 @@ class PremiumPlan {
       price: _parseInt(row['price']),
       durationMonths: _parseInt(row['duration_months']),
       fitur: _parseFitur(row['fitur']),
+      featureKeys: _parseFitur(row['feature_keys']),
     );
   }
 
@@ -56,6 +60,60 @@ class PremiumPlan {
       } catch (_) {}
     }
     return const [];
+  }
+
+  bool _matchesFeature(String value, List<String> aliases) {
+    final normalized = value.trim().toLowerCase();
+    return aliases.any(
+      (alias) => normalized == alias || normalized.contains(alias),
+    );
+  }
+
+  bool _hasFeature(String key, List<String> aliases) {
+    if (featureKeys.any((item) => item.trim().toLowerCase() == key)) {
+      return true;
+    }
+    return fitur.any((feature) => _matchesFeature(feature, aliases));
+  }
+
+  bool get hasMealPlanner => _hasFeature(
+    RoomFeatureCatalog.mealPlannerId,
+    const [RoomFeatureCatalog.mealPlannerId, 'meal planner'],
+  );
+
+  bool get hasGallery => _hasFeature(
+    RoomFeatureCatalog.galleryId,
+    const [RoomFeatureCatalog.galleryId, 'galeri'],
+  );
+
+  bool get highlightsFamily =>
+      (hasMealPlanner && hasGallery) ||
+      code.trim().toLowerCase().contains('family');
+
+  bool isFamilyDiffFeature(String feature) =>
+      highlightsFamily &&
+      _matchesFeature(feature, const [
+        RoomFeatureCatalog.mealPlannerId,
+        'meal planner',
+        RoomFeatureCatalog.galleryId,
+        'galeri',
+      ]);
+
+  String displayFeature(String feature) {
+    switch (feature.trim().toLowerCase()) {
+      case RoomFeatureCatalog.locationId:
+        return 'feature.family_location'.tr();
+      case RoomFeatureCatalog.characterId:
+        return 'home.feature_character'.tr();
+      case RoomFeatureCatalog.chatMediaFeatureKey:
+        return 'chat.premium_feature'.tr();
+      case RoomFeatureCatalog.mealPlannerId:
+        return 'home.feature_meal_planner'.tr();
+      case RoomFeatureCatalog.galleryId:
+        return 'gallery_family'.tr();
+      default:
+        return feature;
+    }
   }
 }
 

@@ -11,6 +11,7 @@ Future<bool> showPremiumRequiredDialog(
   required String roomName,
   required bool isParent,
   String message = 'premium.gate.default_message',
+  String? upgradeLabel,
 }) async {
   final body = message == 'premium.gate.default_message'
       ? 'premium.gate.default_message'.tr()
@@ -54,7 +55,7 @@ Future<bool> showPremiumRequiredDialog(
           ),
           onPressed: () => Navigator.pop(dialogContext, true),
           child: Text(
-            'premium.upgrade'.tr(),
+            upgradeLabel ?? 'premium.upgrade'.tr(),
             style: GoogleFonts.kanit(fontSize: 12),
           ),
         ),

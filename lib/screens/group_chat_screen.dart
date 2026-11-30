@@ -12,6 +12,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../services/chat_media.dart';
 import '../services/oneplace_session.dart';
+import '../widgets/chat_header.dart';
 
 class GroupChatScreen extends StatefulWidget {
   final dynamic roomId;
@@ -969,81 +970,15 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         bottom: false,
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 16, 12),
-              child: Row(
-                children: [
-                  Tooltip(
-                    message: 'back'.tr(),
-                    child: GestureDetector(
-                      onTap: () => Navigator.pop(context),
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: brown,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.chevron_left_rounded,
-                          color: Colors.white,
-                          size: 22,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white24,
-                      image: widget.roomPhotoUrl != null
-                          ? DecorationImage(
-                              image: NetworkImage(widget.roomPhotoUrl!),
-                              fit: BoxFit.cover,
-                            )
-                          : null,
-                    ),
-                    child: widget.roomPhotoUrl == null
-                        ? Icon(Icons.house_rounded, color: brown, size: 20)
-                        : null,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          widget.roomName,
-                          style: GoogleFonts.kanit(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.black87,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          'group_members_count'.tr(
-                            namedArgs: {'count': '$_memberCount'},
-                          ),
-                          style: GoogleFonts.kanit(
-                            fontSize: 11,
-                            color: Colors.black54,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    Icons.more_vert_rounded,
-                    size: 20,
-                    color: Colors.black54,
-                  ),
-                ],
+            ChatHeader(
+              title: widget.roomName,
+              subtitle: 'group_members_count'.tr(
+                namedArgs: {'count': '$_memberCount'},
               ),
+              photoUrl: widget.roomPhotoUrl,
+              fallbackIcon: Icons.house_rounded,
+              avatarBackgroundColor: Colors.white24,
+              onBack: () => Navigator.pop(context),
             ),
             Expanded(
               child: Container(

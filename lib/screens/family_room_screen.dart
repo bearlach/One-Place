@@ -22,7 +22,9 @@ import 'meal_planner_screen.dart';
 import '../services/oneplace_session.dart';
 import '../services/premium_gate.dart';
 import '../services/room_feature_catalog.dart';
+import '../services/room_feature_service.dart';
 import '../services/family_room_service.dart';
+import '../widgets/feature_locked_screen.dart';
 import '../services/payment_service.dart';
 
 class RoomFeature {
@@ -81,6 +83,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
   bool _isRoomOwner = false;
   bool _isLeavingRoom = false;
   bool _isPremium = false;
+  Set<String> _openFeatureKeys = <String>{};
   DateTime? _premiumExpiresAt;
   String? _planName;
   bool _isLoadingPremium = true;
@@ -276,6 +279,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
 
   Future<void> _loadPremiumStatus() async {
     try {
+      final openFeatureKeys = await RoomFeatureService.refresh(widget.roomId);
       final result = await Supabase.instance.client
           .from('family_room')
           .select('is_premium, premium_expires_at, plan_code')
@@ -301,6 +305,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
 
       setState(() {
         _isPremium = premium;
+        _openFeatureKeys = openFeatureKeys;
         _premiumExpiresAt = premium ? expiresAt : null;
         _planName = premium ? planName : null;
         _isLoadingPremium = false;
@@ -325,6 +330,24 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
 
     if (!mounted) return;
     await _loadPremiumStatus();
+  }
+
+  Future<void> _showLockedFeature(
+    BuildContext context,
+    String featureId,
+  ) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FeatureLockedScreen(
+          featureLabel: RoomFeatureCatalog.labelOf(featureId),
+          roomId: widget.roomId,
+          roomName: _roomName,
+          isParent: _isParent,
+          onUnlocked: () => _loadPremiumStatus(),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadFeatureIcons() async {
@@ -924,8 +947,17 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
           ),
         );
       },
-      RoomFeatureCatalog.mealPlannerId: () {
-        Navigator.push(
+      RoomFeatureCatalog.mealPlannerId: () async {
+        final open = await RoomFeatureService.isOpen(
+          widget.roomId,
+          RoomFeatureCatalog.mealPlannerId,
+        );
+        if (!context.mounted) return;
+        if (!open) {
+          await _showLockedFeature(context, RoomFeatureCatalog.mealPlannerId);
+          return;
+        }
+        await Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => MealPlannerScreen(
@@ -934,9 +966,13 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
             ),
           ),
         );
+        if (mounted) await _loadPremiumStatus();
       },
       RoomFeatureCatalog.locationId: () async {
-        final premium = await OnePlaceSession.isRoomPremium(widget.roomId);
+        final premium = await RoomFeatureService.isOpen(
+          widget.roomId,
+          RoomFeatureCatalog.locationId,
+        );
         if (!premium && context.mounted) {
           await showPremiumRequiredDialog(
             context,
@@ -949,12 +985,13 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
           return;
         }
         if (!context.mounted) return;
-        Navigator.push(
+        await Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => LocationScreen(roomId: widget.roomId),
           ),
         );
+        if (mounted) await _loadPremiumStatus();
       },
       RoomFeatureCatalog.emergencyId: () {
         Navigator.push(
@@ -964,11 +1001,15 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
           ),
         );
       },
-      RoomFeatureCatalog.activityReportId: () {
-        Navigator.push(
+      RoomFeatureCatalog.activityReportId: () async {
+        await Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => const ActivityReportScreen()),
+          MaterialPageRoute(
+            builder: (_) =>
+                ActivityReportScreen(roomId: widget.roomId, roomName: _roomName),
+          ),
         );
+        if (mounted) await _loadPremiumStatus();
       },
       RoomFeatureCatalog.calendarId: () {
         Navigator.push(
@@ -978,15 +1019,42 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
           ),
         );
       },
-      RoomFeatureCatalog.galleryId: () {
-        Navigator.push(
+      RoomFeatureCatalog.galleryId: () async {
+        final open = await RoomFeatureService.isOpen(
+          widget.roomId,
+          RoomFeatureCatalog.galleryId,
+        );
+        if (!context.mounted) return;
+        if (!open) {
+          await _showLockedFeature(context, RoomFeatureCatalog.galleryId);
+          return;
+        }
+        await Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => GalleryScreen(roomId: widget.roomId),
+            builder: (_) =>
+                GalleryScreen(roomId: widget.roomId, roomName: _roomName),
           ),
         );
+        if (mounted) await _loadPremiumStatus();
       },
-      RoomFeatureCatalog.characterId: () {
+      RoomFeatureCatalog.characterId: () async {
+        final open = await RoomFeatureService.isOpen(
+          widget.roomId,
+          RoomFeatureCatalog.characterId,
+        );
+        if (!context.mounted) return;
+        if (!open) {
+          await showPremiumRequiredDialog(
+            context,
+            roomId: widget.roomId,
+            roomName: _roomName,
+            isParent: _isParent,
+          );
+          if (context.mounted) await _loadPremiumStatus();
+          return;
+        }
+        if (!context.mounted) return;
         Navigator.push(
           context,
           MaterialPageRoute(
@@ -1344,7 +1412,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
               (RoomFeatureCatalog.isAlwaysOn(f.id) ||
                   _enabledFeatureIds.contains(f.id)) &&
               RoomFeatureCatalog.canView(f.id, isParent: _isParent) &&
-              (!RoomFeatureCatalog.isPremiumFeature(f.id) || _isPremium),
+              RoomFeatureCatalog.isFeatureOpenById(f.id, _openFeatureKeys),
         )
         .toList();
 
@@ -1354,7 +1422,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
               !RoomFeatureCatalog.isAlwaysOn(f.id) &&
               !_enabledFeatureIds.contains(f.id) &&
               RoomFeatureCatalog.canView(f.id, isParent: _isParent) &&
-              (!RoomFeatureCatalog.isPremiumFeature(f.id) || _isPremium),
+              RoomFeatureCatalog.isFeatureOpenById(f.id, _openFeatureKeys),
         )
         .toList();
 

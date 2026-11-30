@@ -20,7 +20,7 @@
         "id": "Karakter Satu",
         "en": "Character One"
       },
-      "image": "assets/characters/bases/base_01.png"
+      "image": "assets/characters/bases/base_01.jpg"
     },
     {
       "id": "base_02",
@@ -28,7 +28,7 @@
         "id": "Karakter Dua",
         "en": "Character Two"
       },
-      "image": "assets/characters/bases/base_02.png"
+      "image": "assets/characters/bases/base_02.jpg"
     }
   ],
   "items": [
@@ -59,7 +59,7 @@
         "id": "Celana Biru",
         "en": "Blue Pants"
       },
-      "image": "assets/characters/items/bottom_01.png",
+      "image": "assets/characters/items/bottom_01.jpg",
       "z": 10
     },
     {
@@ -79,7 +79,7 @@
         "id": "Setelan Biru",
         "en": "Blue Outfit"
       },
-      "image": "assets/characters/items/outfit_01.png",
+      "image": "assets/characters/items/outfit_01.jpg",
       "z": 25
     },
     {

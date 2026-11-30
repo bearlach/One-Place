@@ -75,7 +75,7 @@ class CharacterLook {
       if (item == null || item.slot != slot) continue;
       result[slot] = id;
     }
-    if (hasOutfit) result['outfit'] = outfitId!;
+    if (hasOutfit) result['outfit'] = outfitId;
     return result;
   }
 
@@ -95,35 +95,6 @@ class CharacterLook {
       base: base,
       items: normalize(catalog, next),
     );
-  }
-
-  static CharacterLook? tryParse(String? raw, CharacterCatalog catalog) {
-    if (raw == null) return null;
-    final trimmed = raw.trim();
-    if (!trimmed.startsWith('{')) return null;
-
-    try {
-      final decoded = jsonDecode(trimmed);
-      if (decoded is! Map<String, dynamic>) return null;
-
-      final baseId = decoded['base'] as String?;
-      final base = baseId != null ? catalog.base(baseId) : null;
-      final rawItems = decoded['items'];
-      final parsed = <String, String>{};
-
-      if (rawItems is Map<String, dynamic>) {
-        for (final entry in rawItems.entries) {
-          if (entry.value is String) parsed[entry.key] = entry.value as String;
-        }
-      }
-
-      return CharacterLook(
-        base: base?.id ?? catalog.defaultBaseId,
-        items: normalize(catalog, parsed),
-      );
-    } catch (_) {
-      return null;
-    }
   }
 }
 

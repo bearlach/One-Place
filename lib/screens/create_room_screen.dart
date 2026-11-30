@@ -104,10 +104,15 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
 
       final roomId = roomResponse['id_room'];
 
-      await supabase
-          .from('parents')
-          .update({'id_room': roomId})
-          .eq('id_user', userId);
+      final linked = await supabase
+    .from('parents')
+    .update({'id_room': roomId})
+    .eq('id_user', userId)
+    .select();
+
+if (linked.isEmpty) {
+  throw Exception('id_room di parents tidak terupdate');
+}
 
       String? photoUrl;
       if (_photoBytes != null) {

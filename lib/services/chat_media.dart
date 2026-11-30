@@ -13,7 +13,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 
 import '../screens/premium_screen.dart';
-import 'oneplace_session.dart';
+import 'room_feature_catalog.dart';
+import 'room_feature_service.dart';
 
 class ChatMediaInfo {
   final String kind;
@@ -86,17 +87,19 @@ class ChatPremium {
     try {
       final row = await Supabase.instance.client
           .from('family_room')
-          .select('is_premium,premium_expires_at,nama_room')
+          .select('nama_room')
           .eq('id_room', roomId)
           .maybeSingle();
       if (row != null) {
         name = row['nama_room'] as String? ?? name;
-        if (OnePlaceSession.premiumAktifFromRow(row)) {
-          return {'premium': true, 'name': name};
-        }
       }
     } catch (_) {}
-    final premium = await OnePlaceSession.isRoomPremium(roomId);
+
+    await RoomFeatureService.refresh(roomId);
+    final premium = RoomFeatureService.isOpenCached(
+      roomId,
+      RoomFeatureCatalog.chatMediaFeatureKey,
+    );
     return {'premium': premium, 'name': name};
   }
 
