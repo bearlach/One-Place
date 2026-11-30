@@ -1,17 +1,32 @@
-# mobile_dua
+# OnePlace (mobile_dua)
 
-A new Flutter project.
+Aplikasi Flutter untuk OnePlace: platform keluarga dengan autentikasi, ruang keluarga, chat, galeri, kalender, todo, lokasi, resep/meal planner, laporan aktivitas, kustomisasi karakter, dan fitur premium.
 
-## Getting Started
+## Struktur utama
 
-This project is a starting point for a Flutter application.
+- `lib/main.dart` — inisialisasi Supabase, Firebase, lokalifikasi, notifikasi, dan tema.
+- `lib/screens/` — halaman aplikasi (auth, profil, family room, chat, kalender, dll.).
+- `lib/services/` — integrasi Supabase, notifikasi, premium, konten resep/meal planner, dan katalog karakter.
+- `lib/theme/` — palet tema aplikasi.
+- `lib/widgets/` — widget bersama.
+- `assets/` — gambar, terjemahan (`id.json`, `en.json`), dan aset karakter dress-up.
+- `supabase/migrations/` — migrasi skema database Supabase.
+- `docs/character_assets.md` — panduan aset karakter.
 
-A few resources to get you started if this is your first Flutter project:
+## Menjalankan proyek
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+Prasyarat: Flutter SDK (lihat `environment.sdk` di `pubspec.yaml`) serta akses ke proyek Supabase dan Firebase yang dikonfigurasi.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```bash
+flutter pub get
+flutter run
+```
+
+Konfigurasi backend saat ini berada di `lib/main.dart` (URL dan publishable key Supabase) dan `android/app/google-services.json` (Firebase). Jalankan migrasi SQL di `supabase/migrations/` pada database Supabase yang digunakan.
+
+## Kualitas kode
+
+```bash
+flutter analyze
+flutter test
+```
