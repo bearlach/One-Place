@@ -650,7 +650,7 @@ class _MealPlannerScreenState extends State<MealPlannerScreen> {
                             return Image.network(
                               snapshot.data!,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => _photoPlaceholder(),
+                              errorBuilder: (_, _, _) => _photoPlaceholder(),
                             );
                           },
                         )
@@ -1077,7 +1077,7 @@ class _MealPlanFormScreenState extends State<MealPlanFormScreen> {
                           return Image.network(
                             snapshot.data!,
                             fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => _photoPrompt(),
+                            errorBuilder: (_, _, _) => _photoPrompt(),
                           );
                         },
                       )

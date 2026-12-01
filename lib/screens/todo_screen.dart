@@ -870,7 +870,7 @@ class _TodoScreenState extends State<TodoScreen> {
                                   borderRadius: BorderRadius.circular(32),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: Colors.black.withOpacity(0.1),
+                                      color: Colors.black.withValues(alpha: 0.1),
                                       blurRadius: 10,
                                       offset: const Offset(0, 3),
                                     ),
@@ -941,7 +941,7 @@ class _TodoScreenState extends State<TodoScreen> {
                                               padding: const EdgeInsets.all(4),
                                               decoration: BoxDecoration(
                                                 color: cardTextColor
-                                                    .withOpacity(0.15),
+                                                    .withValues(alpha: 0.15),
                                                 borderRadius:
                                                     BorderRadius.circular(7),
                                               ),
@@ -959,8 +959,8 @@ class _TodoScreenState extends State<TodoScreen> {
                                             child: Container(
                                               padding: const EdgeInsets.all(4),
                                               decoration: BoxDecoration(
-                                                color: Colors.red.withOpacity(
-                                                  0.15,
+                                                color: Colors.red.withValues(
+                                                  alpha: 0.15,
                                                 ),
                                                 borderRadius:
                                                     BorderRadius.circular(7),

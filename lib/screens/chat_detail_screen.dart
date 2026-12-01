@@ -703,7 +703,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
               borderRadius: BorderRadius.circular(30),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
+                  color: Colors.black.withValues(alpha: 0.05),
                   blurRadius: 8,
                   offset: const Offset(0, 2),
                 ),
@@ -924,7 +924,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                                             ? [
                                                 BoxShadow(
                                                   color: Colors.black
-                                                      .withOpacity(0.06),
+                                                      .withValues(alpha: 0.06),
                                                   blurRadius: 6,
                                                   offset: const Offset(0, 2),
                                                 ),

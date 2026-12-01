@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'oneplace_session.dart';
@@ -199,11 +200,40 @@ String pesanBuatTransaksi(BuatTransaksiException exception) {
   }
 }
 
-Future<String?> buatTransaksi({
+class TransaksiBaru {
+  final String redirectUrl;
+  final String? snapToken;
+  final String? orderId;
+
+  const TransaksiBaru({
+    required this.redirectUrl,
+    this.snapToken,
+    this.orderId,
+  });
+}
+
+/// Meminta server memeriksa ulang pembayaran ke Midtrans lalu mengaktifkan
+/// premium + fitur paket. Dipakai tombol "Cek status pembayaran" supaya
+/// pembelian tetap aktif walau notifikasi webhook telat/gagal.
+Future<bool> sinkronkanPembayaranPremium({required String roomId}) async {
+  final idRoom = roomId.trim();
+  try {
+    final response = await _supabase.functions.invoke(
+      'sync-premium',
+      body: idRoom.isEmpty ? <String, dynamic>{} : {'room_id': idRoom},
+    );
+    final data = response.data;
+    return data is Map && data['activated'] == true;
+  } catch (e) {
+    debugPrint('Gagal sinkron status pembayaran: $e');
+    return false;
+  }
+}
+
+Future<TransaksiBaru?> buatTransaksi({
   required String roomId,
   required String planCode,
-}) async {
-  final idRoom = roomId.trim();
+}) async {  final idRoom = roomId.trim();
   final kodePaket = planCode.trim();
   if (idRoom.isEmpty || kodePaket.isEmpty) {
     debugPrint('room_id/plan_code kosong, transaksi dibatalkan');
@@ -264,7 +294,11 @@ Future<String?> buatTransaksi({
       return null;
     }
 
-    return redirectUrl;
+    return TransaksiBaru(
+      redirectUrl: redirectUrl,
+      snapToken: data['snap_token']?.toString(),
+      orderId: data['order_id']?.toString(),
+    );
   } on BuatTransaksiException {
     rethrow;
   } on FunctionsHttpException catch (e) {
@@ -285,9 +319,62 @@ Future<String?> buatTransaksi({
     );
     return null;
   } catch (e) {
+    final envResult = await _buatTransaksiViaEnv(idRoom, kodePaket);
+    if (envResult != null) return envResult;
     debugPrint('Error buatTransaksi: $e');
     return null;
   }
+}
+
+Future<TransaksiBaru?> _buatTransaksiViaEnv(
+  String roomId,
+  String planCode,
+) async {
+  const serverKey = String.fromEnvironment('MIDTRANS_SERVER_KEY');
+  if (serverKey.isEmpty) return null;
+
+  const isProd = bool.fromEnvironment('MIDTRANS_IS_PRODUCTION');
+  final snapUrl = Uri.parse(
+    isProd
+        ? 'https://app.midtrans.com/snap/v1/transactions'
+        : 'https://app.sandbox.midtrans.com/snap/v1/transactions',
+  );
+
+  final isFamily = planCode.toLowerCase() == 'family';
+  final price = isFamily ? 32000 : 29000;
+  final name = isFamily ? 'Paket Family (1 Bulan)' : 'Paket Plus (1 Bulan)';
+  final orderId =
+      'ONEPLACE-${roomId.length >= 8 ? roomId.substring(0, 8) : roomId}-${DateTime.now().millisecondsSinceEpoch}';
+
+  final res = await http.post(
+    snapUrl,
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': 'Basic ${base64Encode(utf8.encode('$serverKey:'))}',
+    },
+    body: jsonEncode({
+      'transaction_details': {'order_id': orderId, 'gross_amount': price},
+      'item_details': [
+        {'id': planCode, 'price': price, 'quantity': 1, 'name': name},
+      ],
+      'customer_details': {'email': _supabase.auth.currentUser?.email},
+    }),
+  );
+
+  if (res.statusCode < 200 || res.statusCode >= 300) {
+    debugPrint('Midtrans .env error ${res.statusCode}: ${res.body}');
+    return null;
+  }
+
+  final body = jsonDecode(res.body) as Map<String, dynamic>;
+  final redirectUrl = body['redirect_url']?.toString() ?? '';
+  if (redirectUrl.isEmpty) return null;
+  return TransaksiBaru(
+    redirectUrl: redirectUrl,
+    snapToken: body['token']?.toString(),
+    orderId: orderId,
+  );
 }
 
 enum AlasanGagalBatalTransaksi {
@@ -399,7 +486,7 @@ Future<List<Map<String, dynamic>>> _transaksiUserUntukRuang(
     try {
       final query = _supabase
           .from('transactions')
-          .select('order_id, status, created_at')
+          .select('order_id, status, created_at, plan_code, months')
           .eq('user_id', userId)
           .eq(kolom, idRuang);
       final filtered = status == null ? query : query.eq('status', status);
@@ -423,6 +510,55 @@ Future<String?> ambilOrderIdPendingTransaksi(dynamic roomId) async {
   return orderId == null || orderId.isEmpty ? null : orderId;
 }
 
+/// Transaksi pending terakhir untuk room ini, lengkap dengan paketnya.
+/// Dipakai agar "Cek status" menunggu paket yang benar-benar dibeli
+/// (mis. upgrade Plus -> Family tidak dianggap sukses hanya karena Plus aktif).
+Future<Map<String, dynamic>?> ambilTransaksiPendingTerakhir(dynamic roomId) async {
+  final rows = await _transaksiUserUntukRuang(roomId, status: 'pending');
+  if (rows.isEmpty) return null;
+  return Map<String, dynamic>.from(rows.first);
+}
+
+Future<bool> cekPaketPremiumAktif(dynamic roomId, String planCode) async {
+  if (roomId == null) return false;
+  final target = planCode.trim().toLowerCase();
+  if (target.isEmpty) return false;
+
+  try {
+    final row = await _supabase
+        .from('family_room')
+        .select('is_premium, premium_expires_at, plan_code, max_members')
+        .eq('id_room', roomId.toString())
+        .maybeSingle()
+        .timeout(const Duration(seconds: 6));
+
+    if (row == null) return false;
+    final map = Map<String, dynamic>.from(row);
+    final aktif = OnePlaceSession.premiumAktifFromRow(map);
+    final current = map['plan_code']?.toString().trim().toLowerCase();
+    return aktif && current == target;
+  } catch (e) {
+    debugPrint('Gagal cek paket premium ruang: $e');
+    return false;
+  }
+}
+
+Future<bool> tungguPaketPremiumAktif(
+  dynamic roomId,
+  String planCode, {
+  int attempts = 5,
+  Duration delay = const Duration(seconds: 2),
+  void Function(int attempt)? onPending,
+}) async {
+  for (var attempt = 0; attempt < attempts; attempt++) {
+    if (await cekPaketPremiumAktif(roomId, planCode)) return true;
+
+    onPending?.call(attempt);
+    if (attempt < attempts - 1) await Future.delayed(delay);
+  }
+  return false;
+}
+
 Future<bool> cekRuangPremiumAktif(dynamic roomId) async {
   if (roomId == null) return false;
 
@@ -431,7 +567,8 @@ Future<bool> cekRuangPremiumAktif(dynamic roomId) async {
         .from('family_room')
         .select('is_premium, premium_expires_at')
         .eq('id_room', roomId.toString())
-        .maybeSingle();
+        .maybeSingle()
+        .timeout(const Duration(seconds: 6));
 
     return row != null && OnePlaceSession.premiumAktifFromRow(row);
   } catch (e) {
@@ -452,8 +589,7 @@ Future<bool> tungguRuangPremiumAktif(
     onPending?.call(attempt);
     if (attempt < attempts - 1) await Future.delayed(delay);
   }
-  return false;
-}
+  return false;}
 
 bool statusPembayaranLunas(String? status) {
   switch (status?.toLowerCase()) {

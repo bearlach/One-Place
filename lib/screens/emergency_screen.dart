@@ -255,7 +255,7 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                     shape: BoxShape.circle,
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.redAccent.withOpacity(0.3),
+                        color: Colors.redAccent.withValues(alpha: 0.3),
                         blurRadius: 16,
                         spreadRadius: 4,
                       ),

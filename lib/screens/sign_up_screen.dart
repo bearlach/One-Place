@@ -131,17 +131,18 @@ class _SignUpScreenState extends State<SignUpScreen> {
       final user = response.user;
 
       if (user != null) {
-        // ======================================================
-        // INSERT KE TABEL child ATAU parents SESUAI UMUR
-        // ======================================================
-        await Supabase.instance.client.from(role).insert({
-          'id_user': user.id,
-          'nama': name,
-          'email': email,
-          'birth_year': _selectedBirthDate!.year,
-        });
-
         if (response.session != null) {
+          // ======================================================
+          // INSERT KE TABEL child ATAU parents SESUAI UMUR
+          // ======================================================
+          await Supabase.instance.client.from(role).insert({
+            'id_user': user.id,
+            'nama': name,
+            'email': email,
+            'birth_year': _selectedBirthDate!.year,
+          });
+
+          if (!mounted) return;
           ScaffoldMessenger.of(
             context,
           ).showSnackBar(SnackBar(content: Text('auth.account_created'.tr())));
@@ -151,6 +152,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
             MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
           );
         } else {
+          // Email konfirmasi diperlukan: belum ada session aktif,
+          // jadi jangan insert ke tabel (akan ditolak RLS) atau masuk ke beranda.
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('auth.check_email_confirm'.tr())),
           );

@@ -351,7 +351,7 @@ class _RecipesScreenState extends State<RecipesScreen> {
                         return Image.network(
                           snapshot.data!,
                           fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => _imagePlaceholder(),
+                          errorBuilder: (_, _, _) => _imagePlaceholder(),
                         );
                       },
                     )
@@ -693,7 +693,7 @@ class _RecipeFormScreenState extends State<RecipeFormScreen> {
                           return Image.network(
                             snapshot.data!,
                             fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => _photoPrompt(),
+                            errorBuilder: (_, _, _) => _photoPrompt(),
                           );
                         },
                       )
@@ -1073,7 +1073,7 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                         return Image.network(
                           snapshot.data!,
                           fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => _placeholder(),
+                          errorBuilder: (_, _, _) => _placeholder(),
                         );
                       },
                     )

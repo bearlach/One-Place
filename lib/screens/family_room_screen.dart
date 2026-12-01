@@ -280,24 +280,41 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
 
   Future<void> _loadPremiumStatus() async {
     try {
-      final openFeatureKeys = await RoomFeatureService.refresh(widget.roomId);
       final result = await Supabase.instance.client
           .from('family_room')
-          .select('is_premium, premium_expires_at, plan_code')
+          .select('is_premium, premium_expires_at, plan_code, max_members, features')
           .eq('id_room', widget.roomId)
           .maybeSingle();
-
-      if (!mounted) return;
 
       final row = result == null
           ? <String, dynamic>{}
           : Map<String, dynamic>.from(result as Map);
-      final expiresAt = OnePlaceSession.premiumExpiresAtFromRow(row);
       final premium = OnePlaceSession.premiumAktifFromRow(row);
+
+      // Pakai paket room sebagai cadangan sumber fitur premium.
+      RoomFeatureService.setFallback(
+        widget.roomId,
+        premium
+            ? RoomFeatureCatalog.featureKeysForPlan(
+                row['plan_code']?.toString(),
+              )
+            : const <String>[],
+      );
+
+      final openFeatureKeys = await RoomFeatureService.refresh(
+        widget.roomId,
+      ).timeout(
+        const Duration(seconds: 8),
+        onTimeout: () => RoomFeatureService.cached(widget.roomId),
+      );
+
+      if (!mounted) return;
+
+      final expiresAt = OnePlaceSession.premiumExpiresAtFromRow(row);
 
       String? planName;
       if (premium) {
-        final code = result?['plan_code']?.toString().trim();
+        final code = row['plan_code']?.toString().trim();
         if (code != null && code.isNotEmpty) {
           planName = await ambilNamaPaketPremium(code);
           if (!mounted) return;
@@ -310,6 +327,15 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
         _premiumExpiresAt = premium ? expiresAt : null;
         _planName = premium ? planName : null;
         _isLoadingPremium = false;
+        // Setelah pembayaran/upgrade, fitur paket ditambahkan ke room oleh
+        // server. Muat ulang daftar fitur supaya Meal Planner & Galeri (Family)
+        // langsung tampil tanpa perlu keluar-masuk room.
+        final features = row['features'];
+        if (features is List) {
+          _enabledFeatureIds = RoomFeatureCatalog.normalizeIds(
+            features.map((item) => item.toString()),
+          );
+        }
       });
     } catch (e) {
       debugPrint('Gagal load status premium: $e');
@@ -1099,7 +1125,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: feature.iconColor.withOpacity(0.1),
+        color: feature.iconColor.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Icon(feature.icon, size: 18, color: feature.iconColor),
@@ -1128,7 +1154,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
             borderRadius: BorderRadius.circular(16),
             boxShadow: [
               BoxShadow(
-                color: gold.withOpacity(0.25),
+                color: gold.withValues(alpha: 0.25),
                 blurRadius: 10,
                 offset: const Offset(0, 4),
               ),
@@ -1139,7 +1165,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.2),
+                  color: Colors.white.withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Icon(
@@ -1166,7 +1192,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                       'family.premium.banner_subtitle'.tr(),
                       style: GoogleFonts.kanit(
                         fontSize: 9.5,
-                        color: Colors.white.withOpacity(0.85),
+                        color: Colors.white.withValues(alpha: 0.85),
                       ),
                     ),
                   ],
@@ -1191,7 +1217,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
         borderRadius: BorderRadius.circular(13),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.03),
+            color: Colors.black.withValues(alpha: 0.03),
             blurRadius: 8,
             offset: const Offset(0, 3),
           ),
@@ -1317,7 +1343,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                             decoration: BoxDecoration(
                               color: _todoStatusColor(
                                 todo['status'] as String?,
-                              ).withOpacity(0.12),
+                              ).withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
@@ -1477,7 +1503,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                             ),
                             margin: const EdgeInsets.only(right: 8),
                             decoration: BoxDecoration(
-                              color: gold.withOpacity(0.15),
+                              color: gold.withValues(alpha: 0.15),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Row(
@@ -1551,7 +1577,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                               border: Border.all(color: Colors.white, width: 3),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.black.withOpacity(0.08),
+                                  color: Colors.black.withValues(alpha: 0.08),
                                   blurRadius: 8,
                                   offset: const Offset(0, 3),
                                 ),
@@ -1614,7 +1640,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                     borderRadius: BorderRadius.circular(13),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withOpacity(0.03),
+                        color: Colors.black.withValues(alpha: 0.03),
                         blurRadius: 8,
                         offset: const Offset(0, 3),
                       ),
@@ -1772,7 +1798,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                     borderRadius: BorderRadius.circular(13),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withOpacity(0.03),
+                        color: Colors.black.withValues(alpha: 0.03),
                         blurRadius: 8,
                         offset: const Offset(0, 3),
                       ),
@@ -1896,7 +1922,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
                         borderRadius: BorderRadius.circular(13),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withOpacity(0.03),
+                            color: Colors.black.withValues(alpha: 0.03),
                             blurRadius: 8,
                             offset: const Offset(0, 3),
                           ),

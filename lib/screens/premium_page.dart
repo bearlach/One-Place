@@ -145,13 +145,13 @@ class _PremiumPageState extends State<PremiumPage> {
     }
 
     try {
-      final redirectUrl = await buatTransaksi(
+      final transaksi = await buatTransaksi(
         roomId: roomId,
         planCode: plan.code,
       );
       if (!mounted) return;
 
-      if (redirectUrl == null) {
+      if (transaksi == null) {
         setState(() => _isProcessing = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('premium.payment_create_failed'.tr())),
@@ -159,6 +159,7 @@ class _PremiumPageState extends State<PremiumPage> {
         return;
       }
 
+      final redirectUrl = transaksi.redirectUrl;
       final uri = Uri.tryParse(redirectUrl);
       if (uri == null || !uri.hasScheme) {
         setState(() => _isProcessing = false);

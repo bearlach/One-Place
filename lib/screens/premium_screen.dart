@@ -1,8 +1,13 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../services/oneplace_session.dart';
 import '../services/payment_service.dart';
+import '../services/room_feature_catalog.dart';
 import '../services/room_feature_service.dart';
+import '../services/snap_pay.dart';
 import '../theme/app_theme.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -80,12 +85,64 @@ class _PremiumScreenState extends State<PremiumScreen> {
   String? _paymentStatus;
   String? _pendingOrderId;
   bool _isCancelling = false;
+  bool _isPremiumActive = false;
+  String? _currentPlanCode;
+  DateTime? _currentPremiumUntil;
 
   @override
   void initState() {
     super.initState();
     _loadPlans();
     _muatPendingOrderId();
+    _loadCurrentPremium();
+  }
+
+  Future<void> _loadCurrentPremium() async {
+    try {
+      final row = await Supabase.instance.client
+          .from('family_room')
+          .select('is_premium, premium_expires_at, plan_code, max_members')
+          .eq('id_room', widget.roomId)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 8));
+      if (!mounted) return;
+
+      final map = row == null
+          ? <String, dynamic>{}
+          : Map<String, dynamic>.from(row as Map);
+      final aktif = OnePlaceSession.premiumAktifFromRow(map);
+      final planCode = map['plan_code']?.toString().trim().toLowerCase();
+
+      RoomFeatureService.setFallback(
+        widget.roomId,
+        aktif
+            ? RoomFeatureCatalog.featureKeysForPlan(planCode)
+            : const <String>[],
+      );
+
+      setState(() {
+        _isPremiumActive = aktif;
+        _currentPlanCode = aktif && planCode != null && planCode.isNotEmpty
+            ? planCode
+            : null;
+        _currentPremiumUntil = aktif
+            ? OnePlaceSession.premiumExpiresAtFromRow(map)
+            : null;
+      });
+
+      // Kalau room sudah Plus, arahkan pilihan ke Family (upgrade), bukan
+      // memilih paket yang sama dan ditolak.
+      if (_currentPlanCode == 'plus') {
+        for (final plan in _plans) {
+          if (plan.code.toLowerCase() == 'family') {
+            setState(() => _selectedPlan = plan);
+            break;
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Gagal memuat paket aktif room: $e');
+    }
   }
 
   Future<void> _loadPlans() async {
@@ -210,23 +267,37 @@ class _PremiumScreenState extends State<PremiumScreen> {
       return;
     }
 
+    if (_isPremiumActive) {
+      final current = _currentPlanCode?.toLowerCase();
+      final target = plan.code.toLowerCase();
+      if (current == target) {
+        _tampilkanSnackBar('premium.same_plan_active'.tr());
+        return;
+      }
+      if (current == 'family' && target == 'plus') {
+        _tampilkanSnackBar('premium.cannot_downgrade'.tr());
+        return;
+      }
+    }
+
     setState(() {
       _isActivating = true;
       _paymentStatus = null;
     });
 
     try {
-      final redirectUrl = await buatTransaksi(
+      final transaksi = await buatTransaksi(
         roomId: widget.roomId,
         planCode: plan.code,
       );
       if (!mounted) return;
 
-      if (redirectUrl == null) {
+      if (transaksi == null) {
         _tampilkanSnackBar('premium.payment_create_failed'.tr());
         return;
       }
 
+      final redirectUrl = transaksi.redirectUrl;
       final uri = Uri.tryParse(redirectUrl);
       if (uri == null || !uri.hasScheme) {
         _tampilkanSnackBar('premium.payment_link_invalid'.tr());
@@ -235,6 +306,28 @@ class _PremiumScreenState extends State<PremiumScreen> {
 
       await _muatPendingOrderId();
       if (!mounted) return;
+
+      // Web tidak mendukung WebView. Pakai popup Snap.js resmi Midtrans
+      // (punya callback & menutup sendiri setelah bayar). JANGAN memakai
+      // iframe redirect karena Finish Redirect Midtrans (example.com) akan
+      // ikut tampil dan user tidak kembali ke aplikasi.
+      if (kIsWeb) {
+        final token = transaksi.snapToken;
+        if (token == null || token.isEmpty) {
+          _tampilkanSnackBar('premium.payment_create_failed'.tr());
+          return;
+        }
+
+        await SnapPay.pay(token: token);
+        if (!mounted) return;
+
+        // Setelah popup tutup, cek status sebentar. Kalau user membayar di
+        // tab/simulator lain, tombol "Cek status pembayaran" di bawah bisa
+        // dipakai untuk mengecek ulang kapan saja.
+        await _muatPendingOrderId();
+        await _checkPaymentStatus();
+        return;
+      }
 
       await Navigator.push(
         context,
@@ -266,33 +359,89 @@ class _PremiumScreenState extends State<PremiumScreen> {
       _paymentStatus = null;
     });
 
-    final aktif = await tungguRuangPremiumAktif(
-      widget.roomId,
-      onPending: (attempt) {
+    var aktif = false;
+    try {
+      // Cari transaksi pending dulu: kalau user upgrade Plus -> Family, kita
+      // harus menunggu paket Family aktif, bukan sekadar "room sudah premium".
+      String? targetPlan;
+      try {
+        final pending = await ambilTransaksiPendingTerakhir(widget.roomId)
+            .timeout(const Duration(seconds: 6));
+        targetPlan = pending?['plan_code']?.toString().trim().toLowerCase();
+      } catch (e) {
+        debugPrint('Gagal membaca transaksi pending: $e');
+      }
+
+      // Pastikan server memeriksa transaksi pending ke Midtrans dan langsung
+      // mengaktifkan paket + fiturnya (tidak hanya menunggu webhook).
+      await sinkronkanPembayaranPremium(
+        roomId: widget.roomId.toString(),
+      ).timeout(const Duration(seconds: 15), onTimeout: () => false);
+
+      void onPending(int attempt) {
         if (!mounted) return;
         setState(() => _paymentStatus = 'Menunggu konfirmasi pembayaran');
         if (attempt == 0) {
           _tampilkanSnackBar('premium.waiting_confirmation'.tr());
         }
-      },
-    );
+      }
+
+      if (targetPlan != null && targetPlan.isNotEmpty) {
+        aktif = await tungguPaketPremiumAktif(
+          widget.roomId,
+          targetPlan,
+          attempts: 5,
+          delay: const Duration(seconds: 1),
+          onPending: onPending,
+        ).timeout(
+          const Duration(seconds: 20),
+          onTimeout: () => false,
+        );
+      } else {
+        aktif = await tungguRuangPremiumAktif(
+          widget.roomId,
+          attempts: 4,
+          delay: const Duration(seconds: 1),
+          onPending: onPending,
+        ).timeout(
+          const Duration(seconds: 20),
+          onTimeout: () => false,
+        );
+      }
+    } catch (e) {
+      debugPrint('Gagal cek status pembayaran: $e');
+      aktif = false;
+    }
 
     if (!mounted) return;
 
     if (aktif) {
-      await RoomFeatureService.refreshAfterPayment(widget.roomId);
+      // Jangan sampai spinner macet kalau refresh fitur lambat/gagal.
+      try {
+        await RoomFeatureService.refreshAfterPayment(
+          widget.roomId,
+        ).timeout(const Duration(seconds: 8), onTimeout: () => <String>{});
+      } catch (e) {
+        debugPrint('Gagal refresh fitur setelah bayar: $e');
+      }
+      if (!mounted) return;
       setState(() {
         _isCheckingStatus = false;
         _paymentStatus = 'Pembayaran berhasil';
       });
+      // Perbarui banner/badge paket aktif (Plus/Family) di layar ini.
+      await _loadCurrentPremium();
+      if (!mounted) return;
       await _tampilkanPembayaranBerhasil();
       return;
     }
 
+    if (!mounted) return;
     setState(() {
       _isCheckingStatus = false;
       _paymentStatus = 'Menunggu konfirmasi pembayaran';
     });
+    _tampilkanSnackBar('premium.status_not_confirmed'.tr());
   }
 
   Future<void> _konfirmasiBatalkanPesanan() async {
@@ -401,6 +550,14 @@ class _PremiumScreenState extends State<PremiumScreen> {
       );
     }
 
+    var activePlanLabel = _currentPlanCode ?? '-';
+    for (final plan in _plans) {
+      if (plan.code.toLowerCase() == (_currentPlanCode ?? '')) {
+        activePlanLabel = plan.nama;
+        break;
+      }
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -413,10 +570,69 @@ class _PremiumScreenState extends State<PremiumScreen> {
           'premium.plan_description'.tr(),
           style: GoogleFonts.kanit(fontSize: 11, color: Colors.black54),
         ),
+        if (_isPremiumActive) ...[
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.amber.shade50,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: AppColors.accent.withValues(alpha: 0.45),
+              ),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.workspace_premium_rounded,
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'premium.active_plan_banner'.tr(),
+                        style: GoogleFonts.kanit(
+                          fontSize: 10,
+                          color: Colors.black54,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        [
+                          activePlanLabel,
+                          if (_currentPremiumUntil != null)
+                            'premium.active_plan_until'.tr(
+                              namedArgs: {
+                                'date': DateFormat.yMMMd(
+                                  context.locale.languageCode,
+                                ).format(_currentPremiumUntil!.toLocal()),
+                              },
+                            ),
+                        ].join(' • '),
+                        style: GoogleFonts.kanit(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.brown,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
         ..._plans.map((plan) {
           final isSelected = _selectedPlan?.code == plan.code;
           final highlightFamily = plan.highlightsFamily;
+          final isCurrent =
+              _isPremiumActive &&
+              _currentPlanCode == plan.code.toLowerCase();
 
           return GestureDetector(
             onTap: () => setState(() => _selectedPlan = plan),
@@ -473,6 +689,26 @@ class _PremiumScreenState extends State<PremiumScreen> {
                           ],
                         ),
                       ),
+                      if (isCurrent)
+                        Container(
+                          margin: const EdgeInsets.only(right: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.brown,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'premium.active_badge'.tr(),
+                            style: GoogleFonts.kanit(
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
                       Text(
                         _formatRupiah(plan.price),
                         style: GoogleFonts.kanit(
@@ -603,7 +839,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
             borderRadius: BorderRadius.circular(16),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.03),
+                color: Colors.black.withValues(alpha: 0.03),
                 blurRadius: 8,
                 offset: const Offset(0, 3),
               ),
@@ -719,6 +955,38 @@ class _PremiumScreenState extends State<PremiumScreen> {
                   ),
                 ),
               ],
+            ),
+          ),
+        if (_pendingOrderId != null || _paymentStatus != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: OutlinedButton.icon(
+                onPressed: _isCheckingStatus ? null : _checkPaymentStatus,
+                icon: _isCheckingStatus
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(
+                  'premium.check_status'.tr(),
+                  style: GoogleFonts.kanit(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: brown,
+                  side: BorderSide(color: brown.withValues(alpha: 0.4)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
             ),
           ),
         const SizedBox(height: 20),

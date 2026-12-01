@@ -39,13 +39,13 @@ class AppBottomNav extends StatelessWidget {
               height: 40,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: isSelected ? AppColors.brown.withOpacity(0.15) : Colors.transparent,
+                color: isSelected ? AppColors.brown.withValues(alpha: 0.15) : Colors.transparent,
                 shape: BoxShape.circle,
               ),
               child: Icon(
                 _icons[index],
                 size: 22,
-                color: isSelected ? yellow : Colors.black.withOpacity(0.4),
+                color: isSelected ? yellow : Colors.black.withValues(alpha: 0.4),
               ),
             ),
           );

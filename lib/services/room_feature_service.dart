@@ -9,10 +9,24 @@ class RoomFeatureService {
 
   static SupabaseClient get _client => Supabase.instance.client;
   static final Map<String, Set<String>> _cache = <String, Set<String>>{};
+  static final Map<String, Set<String>> _fallback = <String, Set<String>>{};
   static final Map<String, Future<Set<String>>> _pending =
       <String, Future<Set<String>>>{};
 
   static String _roomKey(dynamic roomId) => roomId?.toString().trim() ?? '';
+
+  /// Menyimpan fitur berdasarkan paket room (plus/family). Dipakai kalau
+  /// RPC `oneplace_room_features` gagal atau terlalu lambat, sehingga user
+  /// yang sudah membayar tetap bisa membuka fitur premiumnya.
+  static void setFallback(dynamic roomId, Iterable<String> keys) {
+    final key = _roomKey(roomId);
+    if (key.isEmpty) return;
+    final set = keys.where((item) => item.trim().isNotEmpty).toSet();
+    _fallback[key] = set;
+    // Paket room adalah sumber kebenaran; samakan cache agar perubahan paket
+    // (plus -> family atau premium habis) langsung terlihat.
+    _cache[key] = set;
+  }
 
   static Set<String> cached(dynamic roomId) =>
       Set<String>.unmodifiable(_cache[_roomKey(roomId)] ?? const <String>{});
@@ -54,6 +68,11 @@ class RoomFeatureService {
       return keys;
     } catch (e) {
       debugPrint('Gagal memuat fitur ruang via RPC: $e');
+      final fallback = _fallback[key];
+      if (fallback != null) {
+        _cache[key] = fallback;
+        return fallback;
+      }
       return cached(roomId);
     }
   }

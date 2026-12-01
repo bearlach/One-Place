@@ -1,0 +1,24 @@
+{
+  "name": "project-arin",
+  "version": "1.0.0",
+  "description": "Aplikasi Flutter untuk OnePlace: platform keluarga dengan autentikasi, ruang keluarga, chat, galeri, kalender, todo, lokasi, resep/meal planner, laporan aktivitas, kustomisasi karakter, dan fitur premium.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "lib": "lib"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build:web": "flutter build web --release",
+    "cap:sync": "npx cap sync",
+    "cap:build": "npm run build:web && npx cap sync"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/cli": "^9.0.0",
+    "@capacitor/core": "^9.0.0"
+  }
+}

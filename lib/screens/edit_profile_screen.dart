@@ -67,8 +67,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       final supabase = Supabase.instance.client;
       final userId = supabase.auth.currentUser!.id;
       final roomId = await OnePlaceSession.findRoomId(userId);
-      if (roomId == null)
+      if (roomId == null) {
         throw Exception('Kamu belum bergabung ke Family Room');
+      }
 
       final fileName =
           'gallery/$roomId/$userId/profile_${DateTime.now().millisecondsSinceEpoch}.jpg';
@@ -317,7 +318,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               border: Border.all(color: Colors.white, width: 3),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.black.withOpacity(0.08),
+                                  color: Colors.black.withValues(alpha: 0.08),
                                   blurRadius: 10,
                                   offset: const Offset(0, 3),
                                 ),

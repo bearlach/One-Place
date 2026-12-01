@@ -196,7 +196,7 @@ class _AuthGateState extends State<AuthGate> {
               );
             }
 
-            if (profileSnap.data == true) return const MainNavigationScreen();
+            if (profileSnap.data == true || session != null) return const MainNavigationScreen();
 
             return CompleteProfileScreen(
               onDone: () => setState(() => _refresh++),

@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:easy_localization/easy_localization.dart';
-
-import '../theme/app_theme.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+
+import '../theme/app_theme.dart';
 import 'sign_up_screen.dart';
 import 'main_navigation_screen.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 
 class SignInScreen extends StatefulWidget {
   const SignInScreen({super.key});
@@ -20,6 +20,7 @@ class _SignInScreenState extends State<SignInScreen> {
   bool rememberMe = false;
   bool obscurePassword = true;
   bool isLoading = false;
+  bool isGoogleLoading = false;
 
   final TextEditingController emailController = TextEditingController();
   final TextEditingController passwordController = TextEditingController();
@@ -31,6 +32,13 @@ class _SignInScreenState extends State<SignInScreen> {
     super.dispose();
   }
 
+  void _showSnackBar(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   // ============================================================
   // SIGN IN SUPABASE
   // ============================================================
@@ -40,9 +48,7 @@ class _SignInScreenState extends State<SignInScreen> {
     final password = passwordController.text;
 
     if (email.isEmpty || password.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('auth.email_password_required'.tr())),
-      );
+      _showSnackBar('auth.email_password_required'.tr());
       return;
     }
 
@@ -58,12 +64,7 @@ class _SignInScreenState extends State<SignInScreen> {
 
       if (!mounted) return;
 
-      final user = response.user;
-
-      if (user != null) {
-        // Simpan pilihan "Remember me" supaya main.dart tau apa
-        // sesi ini boleh dipertahankan atau harus di-clear tiap
-        // kali aplikasi dibuka ulang.
+      if (response.user != null) {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setBool('remember_me', rememberMe);
 
@@ -75,19 +76,18 @@ class _SignInScreenState extends State<SignInScreen> {
         );
       }
     } on AuthException catch (e) {
-      debugPrint('Sign in AuthException: $e');
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('auth.sign_in_failed'.tr())));
+      debugPrint('Sign in AuthException: ${e.message}');
+      final isUnconfirmed = e.message.toLowerCase().contains(
+        'email not confirmed',
+      );
+      _showSnackBar(
+        isUnconfirmed
+            ? 'auth.check_email_confirm'.tr()
+            : 'auth.sign_in_failed'.tr(),
+      );
     } catch (e) {
       debugPrint('Sign in error: $e');
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('common.something_went_wrong'.tr())),
-      );
+      _showSnackBar('common.something_went_wrong'.tr());
     } finally {
       if (mounted) {
         setState(() {
@@ -97,25 +97,47 @@ class _SignInScreenState extends State<SignInScreen> {
     }
   }
 
+  // ============================================================
+  // GOOGLE OAUTH SIGN IN
+  // ============================================================
+
+  Future<void> signInWithGoogle() async {
+    if (isGoogleLoading) return;
+
+    setState(() {
+      isGoogleLoading = true;
+    });
+
+    try {
+      await Supabase.instance.client.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: kIsWeb ? null : 'oneplace://login-callback/',
+      );
+    } catch (e) {
+      debugPrint('Google sign in error: $e');
+      _showSnackBar('common.google_sign_in_failed'.tr());
+    } finally {
+      if (mounted) {
+        setState(() {
+          isGoogleLoading = false;
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final screenHeight = MediaQuery.of(context).size.height;
     final topAreaHeight = screenHeight * 0.16;
+    final isBusy = isLoading || isGoogleLoading;
 
     return Scaffold(
       backgroundColor: AppColors.cream,
       body: Stack(
         children: [
-          // =================================================
-          // PLAIN BACKGROUND (CREAM)
-          // =================================================
           Positioned.fill(
-            child: Container(decoration: BoxDecoration(color: AppColors.cream)),
+            child: ColoredBox(color: AppColors.cream),
           ),
-
-          // =================================================
-          // FORM CARD -> ngisi sisa layar beneran
-          // =================================================
           Positioned(
             top: topAreaHeight,
             left: 0,
@@ -125,7 +147,7 @@ class _SignInScreenState extends State<SignInScreen> {
               padding: const EdgeInsets.fromLTRB(20, 22, 20, 16),
               decoration: BoxDecoration(
                 color: AppColors.offWhite,
-                borderRadius: BorderRadius.only(
+                borderRadius: const BorderRadius.only(
                   topLeft: Radius.circular(28),
                   topRight: Radius.circular(28),
                 ),
@@ -134,7 +156,6 @@ class _SignInScreenState extends State<SignInScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // TITLE
                     Center(
                       child: Text(
                         'auth.welcome_back'.tr(),
@@ -153,53 +174,30 @@ class _SignInScreenState extends State<SignInScreen> {
                       controller: emailController,
                       hint: 'common.enter_email'.tr(),
                       keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
                     ),
                     const SizedBox(height: 9),
 
                     _label('common.password'.tr()),
                     const SizedBox(height: 3),
-                    SizedBox(
-                      height: 37,
-                      child: TextField(
-                        controller: passwordController,
-                        obscureText: obscurePassword,
-                        style: GoogleFonts.kanit(
-                          fontSize: 11,
-                          color: AppColors.textPrimary,
-                        ),
-                        decoration: InputDecoration(
-                          hintText: 'common.enter_password'.tr(),
-                          hintStyle: GoogleFonts.kanit(
-                            fontSize: 10,
-                            color: AppColors.textHint,
-                            fontWeight: FontWeight.w300,
-                          ),
-                          suffixIcon: IconButton(
-                            onPressed: () {
-                              setState(() {
-                                obscurePassword = !obscurePassword;
-                              });
-                            },
-                            icon: Icon(
-                              obscurePassword
-                                  ? Icons.visibility_off_outlined
-                                  : Icons.visibility_outlined,
-                              size: 16,
-                              color: Colors.grey,
-                            ),
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 8,
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: BorderSide(color: AppColors.divider),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: BorderSide(color: AppColors.brown),
-                          ),
+                    _textField(
+                      controller: passwordController,
+                      hint: 'common.enter_password'.tr(),
+                      obscureText: obscurePassword,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => isBusy ? null : signIn(),
+                      suffixIcon: IconButton(
+                        onPressed: () {
+                          setState(() {
+                            obscurePassword = !obscurePassword;
+                          });
+                        },
+                        icon: Icon(
+                          obscurePassword
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 16,
+                          color: Colors.grey,
                         ),
                       ),
                     ),
@@ -257,7 +255,7 @@ class _SignInScreenState extends State<SignInScreen> {
                       width: double.infinity,
                       height: 38,
                       child: ElevatedButton(
-                        onPressed: isLoading ? null : signIn,
+                        onPressed: isBusy ? null : signIn,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.brown,
                           disabledBackgroundColor: AppColors.divider,
@@ -323,27 +321,7 @@ class _SignInScreenState extends State<SignInScreen> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         GestureDetector(
-                          onTap: () async {
-                            try {
-                              await Supabase.instance.client.auth
-                                  .signInWithOAuth(
-                                    OAuthProvider.google,
-                                    redirectTo: kIsWeb
-                                        ? null
-                                        : 'oneplace://login-callback/',
-                                  );
-                            } catch (e) {
-                              debugPrint('Google sign in error: $e');
-                              if (!mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'common.google_sign_in_failed'.tr(),
-                                  ),
-                                ),
-                              );
-                            }
-                          },
+                          onTap: isBusy ? null : signInWithGoogle,
                           child: Container(
                             width: 42,
                             height: 42,
@@ -352,19 +330,27 @@ class _SignInScreenState extends State<SignInScreen> {
                               border: Border.all(color: AppColors.divider),
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: Image.asset(
-                              'assets/images/google_logo.jpg',
-                              width: 20,
-                              height: 20,
-                              errorBuilder: (_, __, ___) => Text(
-                                'G',
-                                style: GoogleFonts.kanit(
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.w600,
-                                  color: const Color(0xFF4285F4),
-                                ),
-                              ),
-                            ),
+                            child: isGoogleLoading
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : Image.asset(
+                                    'assets/images/google_logo.jpg',
+                                    width: 20,
+                                    height: 20,
+                                    errorBuilder: (_, __, ___) => Text(
+                                      'G',
+                                      style: GoogleFonts.kanit(
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.w600,
+                                        color: const Color(0xFF4285F4),
+                                      ),
+                                    ),
+                                  ),
                           ),
                         ),
                         const SizedBox(width: 18),
@@ -452,12 +438,19 @@ class _SignInScreenState extends State<SignInScreen> {
     required TextEditingController controller,
     required String hint,
     TextInputType? keyboardType,
+    TextInputAction? textInputAction,
+    bool obscureText = false,
+    Widget? suffixIcon,
+    ValueChanged<String>? onSubmitted,
   }) {
-    return SizedBox(
-      height: 37,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 37),
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
+        textInputAction: textInputAction,
+        obscureText: obscureText,
+        onSubmitted: onSubmitted,
         style: GoogleFonts.kanit(fontSize: 11, color: AppColors.textPrimary),
         decoration: InputDecoration(
           hintText: hint,
@@ -466,6 +459,7 @@ class _SignInScreenState extends State<SignInScreen> {
             color: AppColors.textHint,
             fontWeight: FontWeight.w300,
           ),
+          suffixIcon: suffixIcon,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 11,
             vertical: 8,

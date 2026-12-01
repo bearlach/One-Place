@@ -314,10 +314,10 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                           width: 36,
                           height: 36,
                           decoration: BoxDecoration(
-                            color: teal.withOpacity(0.2),
+                            color: teal.withValues(alpha: 0.2),
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
-                              color: teal.withOpacity(0.3),
+                              color: teal.withValues(alpha: 0.3),
                               width: 1,
                             ),
                           ),
@@ -354,7 +354,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                         borderRadius: BorderRadius.circular(14),
                         boxShadow: [
                           BoxShadow(
-                            color: teal.withOpacity(0.25),
+                            color: teal.withValues(alpha: 0.25),
                             blurRadius: 8,
                             offset: const Offset(0, 4),
                           ),
@@ -399,7 +399,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                         borderRadius: BorderRadius.circular(14),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withOpacity(0.03),
+                            color: Colors.black.withValues(alpha: 0.03),
                             blurRadius: 8,
                             offset: const Offset(0, 2),
                           ),

@@ -28,7 +28,7 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
   bool _isLoading = false;
 
   static Color get brown => AppColors.brown;
-  static Color get lightBrown => AppColors.primary.withOpacity(0.72);
+  static Color get lightBrown => AppColors.primary.withValues(alpha: 0.72);
   static Color get cream => AppColors.cream;
   static Color get offWhite => AppColors.offWhite;
   static Color get lightBrownBg => AppColors.header;
@@ -56,11 +56,24 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
       final userId = supabase.auth.currentUser?.id;
       if (userId == null) throw const _JoinRoomException('room.login_required');
 
-      final room = await supabase
-          .from('family_room')
-          .select()
-          .eq('kode', code)
-          .maybeSingle();
+      Map<String, dynamic>? room;
+      try {
+        final rpcResult = await supabase.rpc(
+          'oneplace_lookup_room_by_code',
+          params: {'p_kode': code},
+        );
+        if (rpcResult is List && rpcResult.isNotEmpty) {
+          room = Map<String, dynamic>.from(rpcResult.first as Map);
+        } else if (rpcResult is Map<String, dynamic>) {
+          room = rpcResult;
+        }
+      } catch (_) {
+        room = await supabase
+            .from('family_room')
+            .select()
+            .eq('kode', code)
+            .maybeSingle();
+      }
 
       if (room == null) {
         throw const _JoinRoomException('room.not_found');
@@ -70,7 +83,9 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
       final premiumAktif = OnePlaceSession.premiumAktifFromRow(room);
       final maxAllowed = OnePlaceSession.batasAnggotaFromRow(room);
 
-      final currentCount = await OnePlaceSession.memberCount(roomId);
+      final currentCount =
+          (room['member_count'] as num?)?.toInt() ??
+          await OnePlaceSession.memberCount(roomId);
 
       if (currentCount >= maxAllowed) {
         throw _JoinRoomException(
@@ -105,11 +120,11 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
           MaterialPageRoute(
             builder: (_) => FamilyRoomScreen(
               roomId: roomId,
-              roomName: room['nama_room'] ?? 'room.family_default_name'.tr(),
+              roomName: room!['nama_room'] ?? 'room.family_default_name'.tr(),
               enabledFeatureIds: featuresList,
-              roomCode: room['kode'],
+              roomCode: room!['kode'],
               memberCount: memberCount,
-              photoUrl: room['photo_url'],
+              photoUrl: room!['photo_url'],
             ),
           ),
         );
@@ -298,7 +313,7 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: brown.withOpacity(0.25)),
+                      border: Border.all(color: brown.withValues(alpha: 0.25)),
                     ),
                     child: Row(
                       children: [

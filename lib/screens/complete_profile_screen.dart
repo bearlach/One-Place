@@ -20,12 +20,17 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
   static Color get brown => AppColors.brown;
 
   final TextEditingController _nameController = TextEditingController();
+  final FocusNode _nameFocusNode = FocusNode();
   DateTime? _birthDate;
   bool _isLoading = false;
-
+  
   @override
   void initState() {
     super.initState();
+    // Fokus ke field nama saat halaman dibuka (Flutter web fix)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _nameFocusNode.requestFocus();
+    });
     final meta = Supabase.instance.client.auth.currentUser?.userMetadata;
     _nameController.text =
         (meta?['full_name'] ?? meta?['name'] ?? '') as String;
@@ -34,6 +39,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
   @override
   void dispose() {
     _nameController.dispose();
+    _nameFocusNode.dispose();
     super.dispose();
   }
 

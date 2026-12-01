@@ -18,22 +18,19 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   String _selected = 'signup';
 
   void _handleTap(String target) {
-    if (_selected == target) {
-      if (target == 'signin') {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const SignInScreen()),
-        );
-      } else {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const SignUpScreen()),
-        );
-      }
+    setState(() {
+      _selected = target;
+    });
+    if (target == 'signin') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const SignInScreen()),
+      );
     } else {
-      setState(() {
-        _selected = target;
-      });
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const SignUpScreen()),
+      );
     }
   }
 
@@ -67,8 +64,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      AppColors.cream.withOpacity(0),
-                      AppColors.cream.withOpacity(0.6),
+                      AppColors.cream.withValues(alpha: 0),
+                      AppColors.cream.withValues(alpha: 0.6),
                     ],
                   ),
                 ),
@@ -147,7 +144,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                     child: Container(
                       height: 52,
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(.35),
+                        color: Colors.white.withValues(alpha: .35),
                         borderRadius: BorderRadius.circular(30),
                       ),
                       child: LayoutBuilder(

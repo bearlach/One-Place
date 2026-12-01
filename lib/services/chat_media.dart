@@ -13,6 +13,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 
 import '../screens/premium_screen.dart';
+import 'oneplace_session.dart';
 import 'room_feature_catalog.dart';
 import 'room_feature_service.dart';
 
@@ -84,18 +85,40 @@ class ChatMediaCodec {
 class ChatPremium {
   static Future<Map<String, dynamic>> roomInfo(dynamic roomId) async {
     String name = 'Family Room';
+    bool aktif = false;
+    String? planCode;
     try {
       final row = await Supabase.instance.client
           .from('family_room')
-          .select('nama_room')
+          .select('nama_room, is_premium, premium_expires_at, plan_code')
           .eq('id_room', roomId)
           .maybeSingle();
       if (row != null) {
         name = row['nama_room'] as String? ?? name;
+        aktif = OnePlaceSession.premiumAktifFromRow(
+          Map<String, dynamic>.from(row),
+        );
       }
     } catch (_) {}
 
+    // Refresh fitur dari RPC terlebih dulu, lalu pastikan fallback paket
+    // (plan_code) selalu diterapkan agar fitur premium tetap terbuka meski
+    // RPC lambat/gagal.
     await RoomFeatureService.refresh(roomId);
+
+    // Pakai paket room sebagai cadangan sumber fitur premium.
+    // Ini dipastikan berjalan setelah refresh, sehingga fitur seperti
+    // chat_media, meal_planner, gallery akan tetap terbuka untuk user yang
+    // sudah membayar, walau RPC oneplace_room_features gagal.
+    RoomFeatureService.setFallback(
+      roomId,
+      aktif
+          ? RoomFeatureCatalog.featureKeysForPlan(
+              planCode ?? "" ,
+            )
+          : const <String>[],
+    );
+
     final premium = RoomFeatureService.isOpenCached(
       roomId,
       RoomFeatureCatalog.chatMediaFeatureKey,

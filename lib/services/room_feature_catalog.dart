@@ -57,6 +57,30 @@ class RoomFeatureCatalog {
   static const String chatMediaFeatureKey = 'chat_media';
   static const String legacyRewardId = 'reward';
 
+  /// Fitur yang dibuka tiap paket. Ini sumber kebenaran di sisi aplikasi,
+  /// dipakai sebagai cadangan bila RPC `oneplace_room_features` lambat/gagal,
+  /// supaya user yang sudah membayar tidak melihat fitur terkunci.
+  static const Map<String, List<String>> planFeatureKeys = {
+    'plus': [locationId, characterId, chatMediaFeatureKey],
+    'family': [
+      locationId,
+      characterId,
+      chatMediaFeatureKey,
+      mealPlannerId,
+      galleryId,
+    ],
+  };
+
+  static List<String> featureKeysForPlan(String? planCode) {
+    final code = planCode?.trim().toLowerCase() ?? '';
+    return planFeatureKeys[code] ?? const <String>[];
+  }
+
+  /// Fitur yang hanya tersedia di paket Family (dipakai untuk pesan upgrade).
+  static bool isFamilyOnlyFeature(String featureId) =>
+      planFeatureKeys['plus']?.contains(featureId) == false &&
+      planFeatureKeys['family']?.contains(featureId) == true;
+
   static List<RoomFeatureDefinition> get all => [
     RoomFeatureDefinition(
       id: groupChatId,

@@ -27,51 +27,49 @@
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png">
 
+  <!-- Meta untuk menyembunyikan address bar di mobile browsers -->
+  <meta name="fullscreen" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-touch-fullscreen" content="yes">
+
+  <!-- Theme color untuk Android Chrome -->
+  <meta name="theme-color" content="#FFF0D3">
+
   <title>mobile_dua</title>
   <link rel="manifest" href="manifest.json">
   
+  <!-- Viewport yang optimal untuk sentuh dan fullscreen -->
+  <meta content="width=device-width, initial-scale=1.0, viewport-fit=cover, minimal-ui" name="viewport">
   
-  <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport">
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
+  <!-- Tangani event sentuh untuk mencegah blocking -->
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      // Cepat sembunyikan splash screen
+      setTimeout(function() {
+        var splash = document.getElementById('splash');
+        if (splash) splash.style.display = 'none';
+        document.body.style.overflow = 'auto';
+      }, 100);
+      
+      // Enable touch scrolling dan prevent default untuk link
+      document.addEventListener('touchmove', function(e) {
+        e.preventDefault();
+      }, { passive: false });
+    });
+  </script>
+
   <style id="splash-screen-style">
     html {
-      height: 100%
+      height: 100%;
+      touch-action: manipulation; /* Penting: mencegah scroll berhenti di Flutter web */
     }
-
     body {
       margin: 0;
       min-height: 100%;
       background-color: #FFF0D3;
           background-size: 100% 100%;
+      overflow-x: hidden;
     }
-
     .center {
       margin: 0;
       position: absolute;
@@ -90,6 +88,7 @@
     .stretch {
       display:block;
       width:100%; height:100%;
+      object-fit: contain;
     }
 
     .cover {
@@ -151,6 +150,26 @@
   
   
   
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader
@@ -160,6 +179,11 @@
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
   <script src="flutter_bootstrap.js" async=""></script>
-
-
+  
+  <script>
+    // Pastikan Flutter sudah siap, lalu enable interaksi
+    document.addEventListener('flutted', function() {
+      document.body.style.touchAction = 'pan-y';
+    });
+  </script>
 </body></html>

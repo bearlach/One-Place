@@ -1,0 +1,17 @@
+# Konfigurasi Supabase CLI untuk project OnePlace.
+# verify_jwt = false WAJIB untuk function ini karena dipanggil dari
+# Flutter Web: browser mengirim preflight OPTIONS tanpa Authorization,
+# dan gateway akan menolak (401) kalau verify_jwt aktif -> "Failed to fetch".
+# Keamanan tetap terjaga karena function memvalidasi user via auth.getUser().
+
+[functions.create-transaction]
+verify_jwt = false
+
+[functions.midtrans-webhook]
+verify_jwt = false
+
+[functions.sync-premium]
+verify_jwt = false
+
+[functions.cancel-transaction]
+verify_jwt = false

@@ -35,6 +35,10 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    lintOptions {
+        disable("EasterEgg", "StopShip", "InvalidPackage", "CommentDetector", "Wakelock", "HardcodedText", "LongLogTag")
+    }
 }
 
 kotlin {

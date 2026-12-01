@@ -545,6 +545,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _freshRoomLoaded = true;
       unawaited(_cacheRoom(roomId, room, isAdmin));
 
+      // Siapkan fitur premium dari paket room lebih dulu. RPC tetap dipanggil
+      // di bawah, tapi kalau lambat/gagal fitur yang sudah dibayar tetap terbuka.
+      final roomPremium = OnePlaceSession.premiumAktifFromRow(room);
+      RoomFeatureService.setFallback(
+        roomId,
+        roomPremium
+            ? RoomFeatureCatalog.featureKeysForPlan(
+                room['plan_code']?.toString(),
+              )
+            : const <String>[],
+      );
+
       final (
         parentInRoomFromTable,
         memberCount,
@@ -585,6 +597,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final memberNames = <String, String>{};
       final memberPhotos = <String, String?>{};
 
+      // RPC fitur bisa timeout. Pakai cache/fallback paket supaya fitur yang
+      // sudah dibayar tidak ikut terkunci.
+      final effectiveOpenKeys = openFeatureKeys.isEmpty
+          ? RoomFeatureService.cached(roomId)
+          : openFeatureKeys;
+
       for (final member in [
         ...List<Map<String, dynamic>>.from(parentsInRoom),
         ...List<Map<String, dynamic>>.from(childInRoom),
@@ -603,7 +621,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _memberNames = memberNames;
         _memberPhotos = memberPhotos;
         _parentInRoom = parentInRoom;
-        _openFeatureKeys = openFeatureKeys;
+        _openFeatureKeys = effectiveOpenKeys;
       });
       unawaited(
         _cacheRoom(
@@ -613,7 +631,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           memberCount: memberCount,
           memberNames: memberNames,
           memberPhotos: memberPhotos,
-          openFeatureKeys: openFeatureKeys,
+          openFeatureKeys: effectiveOpenKeys,
         ),
       );
       // Catatan diambil di background setelah data utama tampil.
@@ -1083,8 +1101,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                         shape: BoxShape.circle,
                                         boxShadow: [
                                           BoxShadow(
-                                            color: Colors.black.withOpacity(
-                                              0.04,
+                                            color: Colors.black.withValues(
+                                              alpha: 0.04,
                                             ),
                                             blurRadius: 6,
                                             offset: const Offset(0, 2),
@@ -1141,7 +1159,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: primaryBrown.withOpacity(0.12),
+                                  color: primaryBrown.withValues(alpha: 0.12),
                                   blurRadius: 8,
                                   offset: const Offset(0, 4),
                                 ),
@@ -1156,8 +1174,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                       decoration: BoxDecoration(
                                         gradient: LinearGradient(
                                           colors: [
-                                            Colors.black.withOpacity(0.65),
-                                            Colors.black.withOpacity(0.08),
+                                            Colors.black.withValues(alpha: 0.65),
+                                            Colors.black.withValues(alpha: 0.08),
                                           ],
                                           begin: Alignment.bottomLeft,
                                           end: Alignment.topRight,
@@ -1330,7 +1348,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 boxShadow: isSelected
                     ? [
                         BoxShadow(
-                          color: primaryBrown.withOpacity(0.22),
+                          color: primaryBrown.withValues(alpha: 0.22),
                           blurRadius: 7,
                           offset: const Offset(0, 3),
                         ),
@@ -1394,7 +1412,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           border: Border.all(color: Colors.grey.shade100),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.025),
+              color: Colors.black.withValues(alpha: 0.025),
               blurRadius: 7,
               offset: const Offset(0, 3),
             ),

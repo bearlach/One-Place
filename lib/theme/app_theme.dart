@@ -234,8 +234,6 @@ ThemeData buildAppTheme(AppPalette p) {
     onSecondary: p.textPrimary,
     surface: p.surface,
     onSurface: p.textPrimary,
-    background: p.background,
-    onBackground: p.textPrimary,
     error: const Color(0xFFB00020),
     onError: Colors.white,
   );

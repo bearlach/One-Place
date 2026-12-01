@@ -5,6 +5,7 @@ import '../theme/app_theme.dart';
 import 'dart:io';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -282,7 +283,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               'id_recipient': memberId,
               'id_sender': _myId,
               'type': 'chat_group',
-              'title': '${widget.roomName}',
+              'title': widget.roomName,
               'body': '$_myName: $displayText',
               'meta': {
                 'roomName': widget.roomName,
@@ -678,7 +679,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 width: 46,
                 height: 46,
                 fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) =>
+                errorBuilder: (_, _, _) =>
                     Icon(Icons.image_rounded, size: 18, color: brown),
               ),
             )
@@ -829,58 +830,103 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         if (_pendingFile != null && _pendingMedia != null)
           _buildPendingPreview(),
         Container(
-          color: Colors.white,
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border(
+              top: BorderSide(color: brown.withValues(alpha: 0.08)),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 12,
+                offset: const Offset(0, -3),
+              ),
+            ],
+          ),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
           child: Container(
-            height: 56,
+            constraints: const BoxConstraints(minHeight: 50),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
             decoration: BoxDecoration(
               color: offWhite,
-              borderRadius: BorderRadius.circular(30),
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(color: brown.withValues(alpha: 0.16)),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
-                  blurRadius: 8,
+                  color: brown.withValues(alpha: 0.06),
+                  blurRadius: 10,
                   offset: const Offset(0, 2),
                 ),
               ],
             ),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Tooltip(
                   message: 'add_attachment'.tr(),
                   child: GestureDetector(
                     onTap: _showMediaMenu,
                     behavior: HitTestBehavior.opaque,
-                    child: SizedBox(
-                      width: 44,
-                      height: 44,
-                      child: Icon(Icons.add_rounded, size: 24, color: brown),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 2),
-                Expanded(
-                  child: TextField(
-                    controller: _messageController,
-                    style: GoogleFonts.kanit(
-                      fontSize: 14,
-                      color: Colors.black87,
-                    ),
-                    decoration: InputDecoration(
-                      hintText: 'group_message_hint'.tr(),
-                      hintStyle: GoogleFonts.kanit(
-                        fontSize: 13,
-                        color: Colors.black45,
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: brown.withValues(alpha: 0.09),
+                        shape: BoxShape.circle,
                       ),
-                      border: InputBorder.none,
-                      isCollapsed: true,
-                      contentPadding: EdgeInsets.zero,
+                      child: Icon(Icons.add_rounded, size: 22, color: brown),
                     ),
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => _sendMessage(),
                   ),
                 ),
                 const SizedBox(width: 4),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Focus(
+                      onKeyEvent: (_, event) {
+                        if (event is KeyDownEvent &&
+                            (event.logicalKey == LogicalKeyboardKey.enter ||
+                                event.logicalKey ==
+                                    LogicalKeyboardKey.numpadEnter) &&
+                            !HardwareKeyboard.instance.isShiftPressed) {
+                          if (_hasText.value && !_isSending) {
+                            _sendMessage();
+                          }
+                          return KeyEventResult.handled;
+                        }
+                        return KeyEventResult.ignored;
+                      },
+                      child: TextField(
+                        controller: _messageController,
+                        minLines: 1,
+                        maxLines: 4,
+                        keyboardType: TextInputType.multiline,
+                        style: GoogleFonts.kanit(
+                          fontSize: 14,
+                          color: Colors.black87,
+                        ),
+                        decoration: InputDecoration(
+                          filled: false,
+                          hintText: 'group_message_hint'.tr(),
+                          hintStyle: GoogleFonts.kanit(
+                            fontSize: 13,
+                            color: Colors.black45,
+                          ),
+                          border: InputBorder.none,
+                          isCollapsed: true,
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) {
+                          if (_hasText.value && !_isSending) {
+                            _sendMessage();
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 ValueListenableBuilder<bool>(
                   valueListenable: _hasText,
                   builder: (context, hasText, _) {
@@ -892,8 +938,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                         behavior: HitTestBehavior.opaque,
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 150),
-                          width: 44,
-                          height: 44,
+                          width: 40,
+                          height: 40,
                           decoration: BoxDecoration(
                             color: canSend ? brown : Colors.grey.shade300,
                             shape: BoxShape.circle,
@@ -1010,10 +1056,20 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                                 ),
                               ),
                             )
-                          : ListView.builder(
-                              controller: _scrollController,
-                              padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-                              itemCount: _messages.length,
+                          : Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 820,
+                                ),
+                                child: ListView.builder(
+                                  controller: _scrollController,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    20,
+                                    16,
+                                    8,
+                                  ),
+                                  itemCount: _messages.length,
                               itemBuilder: (context, index) {
                                 final msg = _messages[index];
                                 final isMe = msg['sender_id'] == _myId;
@@ -1104,8 +1160,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                                                       ? [
                                                           BoxShadow(
                                                             color: Colors.black
-                                                                .withOpacity(
-                                                                  0.06,
+                                                                .withValues(
+                                                                  alpha: 0.06,
                                                                 ),
                                                             blurRadius: 4,
                                                             offset:
@@ -1167,9 +1223,19 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                                 );
                               },
                             ),
+                              ),
+                            ),
                     ),
 
-                    SafeArea(top: false, child: _buildComposer()),
+                    SafeArea(
+                      top: false,
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 820),
+                          child: _buildComposer(),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),

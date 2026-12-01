@@ -180,7 +180,14 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return Localizations.override(
+      context: context,
+      locale: const Locale('en', 'US'),
+      delegates: const [
+        DefaultMaterialLocalizations.delegate,
+        DefaultWidgetsLocalizations.delegate,
+      ],
+      child: Scaffold(
       backgroundColor: brown,
       bottomNavigationBar: AppBottomNav(currentIndex: 0, onTap: _handleNavTap),
       body: SafeArea(
@@ -551,6 +558,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
           ],
         ),
       ),
+    ),
     );
   }
 }

@@ -430,7 +430,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                           decoration: BoxDecoration(
                             color: isRead
                                 ? Colors.white
-                                : cream.withOpacity(0.5),
+                                : cream.withValues(alpha: 0.5),
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(color: Colors.grey.shade100),
                           ),
@@ -440,7 +440,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                               Container(
                                 padding: const EdgeInsets.all(8),
                                 decoration: BoxDecoration(
-                                  color: _colorFor(type).withOpacity(0.12),
+                                  color: _colorFor(type).withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Icon(

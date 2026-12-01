@@ -141,7 +141,7 @@ class _ThemeCard extends StatelessWidget {
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(isSelected ? 0.08 : 0.03),
+            color: Colors.black.withValues(alpha: isSelected ? 0.08 : 0.03),
             blurRadius: isSelected ? 14 : 8,
             offset: const Offset(0, 4),
           ),
