@@ -292,7 +292,7 @@ class _FamilyRoomScreenState extends State<FamilyRoomScreen> {
       final premium = OnePlaceSession.premiumAktifFromRow(row);
 
       // Pakai paket room sebagai cadangan sumber fitur premium.
-      RoomFeatureService.setFallback(
+      await RoomFeatureService.setFallback(
         widget.roomId,
         premium
             ? RoomFeatureCatalog.featureKeysForPlan(

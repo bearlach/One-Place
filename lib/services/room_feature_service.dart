@@ -18,14 +18,28 @@ class RoomFeatureService {
   /// Menyimpan fitur berdasarkan paket room (plus/family). Dipakai kalau
   /// RPC `oneplace_room_features` gagal atau terlalu lambat, sehingga user
   /// yang sudah membayar tetap bisa membuka fitur premiumnya.
-  static void setFallback(dynamic roomId, Iterable<String> keys) {
+  /// Fitur ini juga akan disimpan ke tabel family_room features column
+  /// agar tetap tersedia setelah refresh room.
+  static Future<void> setFallback(dynamic roomId, Iterable<String> keys) async {
     final key = _roomKey(roomId);
     if (key.isEmpty) return;
     final set = keys.where((item) => item.trim().isNotEmpty).toSet();
     _fallback[key] = set;
-    // Paket room adalah sumber kebenaran; samakan cache agar perubahan paket
-    // (plus -> family atau premium habis) langsung terlihat.
+    // Update cache agar fitur langsung terlihat di UI
     _cache[key] = set;
+    // Simpan fitur ke tabel family_room agar persist setelah refresh
+    try {
+      final result = await _client
+          .from('family_room')
+          .update({'features': set.toList().cast<String>})
+          .eq('id_room', roomId.toString());
+      if (result.length == 1) {
+        // Refresh cache dari database setelah update sukses
+        await refresh(roomId);
+      }
+    } catch (e) {
+      debugPrint('Gagal menyimpan fitur ke family_room: $e');
+    }
   }
 
   static Set<String> cached(dynamic roomId) =>

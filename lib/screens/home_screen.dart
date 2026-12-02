@@ -548,7 +548,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // Siapkan fitur premium dari paket room lebih dulu. RPC tetap dipanggil
       // di bawah, tapi kalau lambat/gagal fitur yang sudah dibayar tetap terbuka.
       final roomPremium = OnePlaceSession.premiumAktifFromRow(room);
-      RoomFeatureService.setFallback(
+      await RoomFeatureService.setFallback(
         roomId,
         roomPremium
             ? RoomFeatureCatalog.featureKeysForPlan(

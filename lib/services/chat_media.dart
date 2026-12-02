@@ -95,6 +95,7 @@ class ChatPremium {
           .maybeSingle();
       if (row != null) {
         name = row['nama_room'] as String? ?? name;
+        planCode = row['plan_code'] as String? ?? '';
         aktif = OnePlaceSession.premiumAktifFromRow(
           Map<String, dynamic>.from(row),
         );
@@ -110,7 +111,7 @@ class ChatPremium {
     // Ini dipastikan berjalan setelah refresh, sehingga fitur seperti
     // chat_media, meal_planner, gallery akan tetap terbuka untuk user yang
     // sudah membayar, walau RPC oneplace_room_features gagal.
-    RoomFeatureService.setFallback(
+    await RoomFeatureService.setFallback(
       roomId,
       aktif
           ? RoomFeatureCatalog.featureKeysForPlan(

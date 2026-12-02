@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:convert';
 
 import 'package:easy_localization/easy_localization.dart';
@@ -46,8 +48,12 @@ class _NotificationScreenState extends State<NotificationScreen> {
   }
 
   void _refreshNotifications() {
-    if (mounted) _loadNotifications();
+    // Gunakan debounce untuk mencegah panggilan berlebih
+    _refreshTimer?.cancel();
+    _refreshTimer = Timer(_debounceDuration, _loadNotifications);
   }
+
+  Timer? _refreshTimer;
 
   Future<void> _loadNotifications() async {
     final user = Supabase.instance.client.auth.currentUser;
@@ -71,6 +77,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
       if (mounted) setState(() => _isLoading = false);
     }
   }
+
+  // Debounce untuk mencegah rebuild berlebih saat notifikasi berubah
+  static const Duration _debounceDuration = Duration(milliseconds: 300);
 
   Future<void> _markAllRead() async {
     final user = Supabase.instance.client.auth.currentUser;
@@ -437,16 +446,19 @@ class _NotificationScreenState extends State<NotificationScreen> {
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: _colorFor(type).withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Icon(
-                                  _iconFor(type),
-                                  size: 18,
-                                  color: _colorFor(type),
+                              GestureDetector(
+                                onTap: () => _handleTap(notif),
+                                child: Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: _colorFor(type).withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(
+                                    _iconFor(type),
+                                    size: 18,
+                                    color: _colorFor(type),
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 10),
